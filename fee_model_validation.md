@@ -2,6 +2,7 @@
 
 ## Summary
 FeeModel is fully implemented and wired into paper trading. All acceptance criteria met.
+Latest proof gate: 22/22 checks passed (100%), score 100.0%.
 
 ## Acceptance Criteria
 

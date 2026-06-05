@@ -188,6 +188,98 @@ In addition to REST endpoints, the backend serves:
 - Candle streaming via SSE: `/candles/stream`
 - Live prices via WebSocket: `/ws/prices`
 
+### DATABASE_URL resolution
+
+The FastAPI app resolves `DATABASE_URL` using a fallback mechanism that checks
+multiple sources in order of precedence:
+
+1. **Process environment** (highest priority) — set by systemd's `Environment=`
+   directive or inherited from the shell. Always takes precedence.
+2. **Runtime env file** — the repo-local `.env` file at the project root, or a
+   custom path set via `CRYPTOTRADER_ENV_FILE`. Loaded via `python-dotenv` with
+   `override=False` so process env values are never overwritten.
+3. **Raise** — if neither source provides a non-empty `DATABASE_URL`, the app
+   raises `RuntimeError` at startup.
+
+```
+Process env (systemd Environment=)
+    |
+    v  (if empty/missing)
+Env file (.env or $CRYPTOTRADER_ENV_FILE)
+    |
+    v  (if still empty/missing)
+Raise RuntimeError
+```
+
+**Configuration:**
+
+- Default env file: `<repo-root>/.env`
+- Custom env file: set `CRYPTOTRADER_ENV_FILE` to any path
+- The systemd unit loads `EnvironmentFile=%h/cryptotrader/.env` and also sets
+  a hardcoded fallback `Environment=DATABASE_URL=...` so the service always has
+  a valid connection string even if `.env` is missing or corrupted.
+
+**Resolution details:**
+
+- An empty string (`DATABASE_URL=""`) is treated as "not set" and falls through
+  to the env file.
+- A whitespace-only value is also treated as empty.
+- Quoted values in the env file are handled correctly by `python-dotenv`.
+- `load_dotenv(..., override=False)` ensures that if `DATABASE_URL` is already set
+  in the process environment (e.g. by systemd), it is never overwritten by the
+  env file.
+
+**Validation steps:**
+
+```bash
+# Verify DATABASE_URL is resolved
+.venv/bin/python -c "from api.main import _get_database_url; print(_get_database_url())"
+
+# Check which source is providing DATABASE_URL
+echo "Process env: $(echo $DATABASE_URL)"
+echo "Env file:    $(grep DATABASE_URL /home/flip/cryptotrader/.env 2>/dev/null || echo '(not set)')"
+
+# Full validation suite
+.venv/bin/python -m pytest tests/test_api_endpoints.py -q
+.venv/bin/python -m ruff check api/main.py tests/test_api_endpoints.py
+systemctl --user restart cryptotrader-api
+http://127.0.0.1:8000/health -> 200
+http://127.0.0.1:8000/candles/available?exchange=bitfinex -> 200
+```
+
+### Stale uvicorn processes
+
+The 500 errors seen in production were caused by a stale manually-started `uvicorn`
+process that was occupying port 8000 without a valid `DATABASE_URL`. When the systemd
+service tried to start, it failed because the port was already in use.
+
+**Diagnosis:**
+
+```bash
+# Check for stale uvicorn processes
+ps aux | grep uvicorn
+ss -tulpen | grep 8000
+```
+
+**Fix:**
+
+```bash
+# Kill any stale uvicorn processes
+pkill -f "uvicorn api.main"
+
+# Restart the managed service
+systemctl --user restart cryptotrader-api
+
+# Verify it's running
+systemctl --user status cryptotrader-api
+```
+
+**Prevention:**
+
+- Always use `systemctl --user restart cryptotrader-api` after code changes.
+- Avoid manual `uvicorn` starts unless you're in dev mode with `--reload`.
+- The service unit has `Restart=on-failure` and `RestartSec=5` for automatic recovery.
+
 ## Legacy dashboard API service (optional)
 
 Older iterations used a separate DB-backed helper API. It is optional now.

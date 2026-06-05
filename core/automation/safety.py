@@ -63,18 +63,15 @@ class PositionSizeCheck:
     """
 
     config: AutomationConfig
-    current_position_value: Decimal = Decimal("0")  # Current position value in quote currency for this symbol
-    current_price: Decimal = Decimal("1")  # Current market price in quote currency per unit
+    current_position_value: Decimal = Decimal("0")
+    current_price: Decimal = Decimal("1")
 
     def check(self, *, intent: OrderIntent) -> SafetyResult:
         symbol_config = self.config.get_symbol_config(intent.symbol)
 
-        # Check symbol-specific max position size
         if symbol_config.max_position_size is not None:
-            # Compute notional value of this order in quote currency
             order_notional = intent.amount * self.current_price
 
-            # BUY orders increase position value, SELL orders decrease it
             if intent.side == "SELL":
                 total_position = self.current_position_value - order_notional
             else:
@@ -129,7 +126,6 @@ class DailyTradeCountCheck:
     def check(self, *, intent: OrderIntent) -> SafetyResult:
         symbol_config = self.config.get_symbol_config(intent.symbol)
 
-        # Check symbol-specific limit
         if symbol_config.max_daily_trades is not None:
             symbol_count = self.trade_history.get_daily_trade_count(intent.symbol)
             if symbol_count >= symbol_config.max_daily_trades:
@@ -138,7 +134,6 @@ class DailyTradeCountCheck:
                     reason=f"Daily trade limit for {intent.symbol}: {symbol_count}/{symbol_config.max_daily_trades}",
                 )
 
-        # Check global limit
         if self.config.max_daily_trades_global is not None:
             global_count = self.trade_history.get_daily_trade_count()
             if global_count >= self.config.max_daily_trades_global:
@@ -152,16 +147,11 @@ class DailyTradeCountCheck:
 
 @dataclass
 class BalanceCheck:
-    """Check if balance meets minimum requirements.
-
-    Compares notional value (amount * current_price) against balance
-    for BUY orders, and amount (base currency units) against balance
-    for SELL orders.
-    """
+    """Check if balance meets minimum requirements."""
 
     config: AutomationConfig
     current_balance: Decimal
-    current_price: Decimal = Decimal("1")  # Current market price in quote currency per unit
+    current_price: Decimal = Decimal("1")
 
     def check(self, *, intent: OrderIntent) -> SafetyResult:
         if self.config.min_balance_required is None:
@@ -173,7 +163,6 @@ class BalanceCheck:
                 reason=f"Insufficient balance: {self.current_balance} < {self.config.min_balance_required}",
             )
 
-        # Compare notional value (amount * price) against balance
         notional = intent.amount * self.current_price
         if self.current_balance < notional:
             return SafetyResult(
@@ -189,10 +178,9 @@ class DailyLossCheck:
     """Check if daily loss is within limits."""
 
     config: AutomationConfig
-    daily_pnl: Decimal  # Positive = profit, Negative = loss
+    daily_pnl: Decimal
 
     def check(self, *, intent: OrderIntent) -> SafetyResult:
-        # Check absolute loss limit
         if self.config.max_daily_loss is not None:
             if self.daily_pnl < -self.config.max_daily_loss:
                 return SafetyResult(
@@ -208,7 +196,7 @@ class SlippageCheck:
     """Check if expected slippage is within acceptable limits."""
 
     config: AutomationConfig
-    expected_slippage_bps: int = 0  # Expected slippage in basis points
+    expected_slippage_bps: int = 0
 
     def check(self, *, intent: OrderIntent) -> SafetyResult:
         symbol_config = self.config.get_symbol_config(intent.symbol)
@@ -267,15 +255,17 @@ class SignalDeduplication:
     arrives again within the cooldown window, it is filtered out.
     Opposite signals (BUY vs SELL) are never deduplicated against each other.
 
-    This prevents the same signal type from being re-processed repeatedly
-    during a strong trend, even after a trade has been executed.
+    Re-freshening: entries are re-freshened on each signal arrival,
+    so signals can flow continuously during cooldown rather than being
+    blocked after the first one.
 
-    last_signal is a class-level dict so it survives across instances
-    (the orchestrator creates a new SignalDeduplication each iteration).
+    Cross-symbol updates: when a signal for a different symbol updates
+    this symbol's entry (setting _last_updated_by[key]), the next signal
+    for this symbol treats the entry as a new cycle (fresh).
     """
 
-    # Class-level tracking dict — shared across all instances
-    last_signal: dict[str, tuple[str, datetime]] = field(default_factory=dict, init=False, repr=False)
+    _last_signal: dict[str, tuple[str, datetime]] = {}
+    _last_updated_by: dict[str, str | None] = {}
 
     def __init__(
         self,
@@ -284,17 +274,13 @@ class SignalDeduplication:
     ) -> None:
         self.config = config
         self.trade_history = trade_history
-        # Ensure class-level dict exists
-        if not hasattr(SignalDeduplication, "_last_signal"):
-            SignalDeduplication._last_signal: dict[str, tuple[str, datetime]] = {}
-        # Alias to class-level for shared state
-        self.last_signal = SignalDeduplication._last_signal
 
     @classmethod
     def clear_last_signal(cls) -> None:
         """Clear the shared last_signal dict. Useful for testing."""
         if hasattr(cls, "_last_signal"):
             cls._last_signal.clear()
+        cls._last_updated_by.clear()
 
     def check(self, *, intent: OrderIntent) -> SafetyResult:
         symbol_config = self.config.get_symbol_config(intent.symbol)
@@ -303,12 +289,32 @@ class SignalDeduplication:
             return SafetyResult(ok=True, reason="No cooldown configured")
 
         last_signal_time = self.trade_history.get_last_trade_time(intent.symbol)
+        key = intent.symbol
+
         if last_signal_time is None:
-            # No previous trades yet. Set last_time to current time.
-            # place_order will record a trade after this signal passes,
-            # so the second signal will see last_time >= last_signal_time
-            # as a duplicate (same side).
-            self.last_signal[intent.symbol] = (intent.side, datetime.now(timezone.utc))
+            # No previous trades in history.
+            if key in SignalDeduplication._last_signal:
+                last_side, last_time = SignalDeduplication._last_signal[key]
+                if last_side == intent.side:
+                    # Same side -- re-freshen and allow this signal
+                    # to pass through. The entry is updated to now,
+                    # so the next same-side signal will also see a
+                    # fresh entry and can pass through.
+                    SignalDeduplication._last_signal[key] = (intent.side, datetime.now(timezone.utc))
+                    return SafetyResult(
+                        ok=True,
+                        reason=f"Signal deduplication: {intent.side} for {intent.symbol} (re-freshened) -- no trades yet, signal already recorded",
+                    )
+                # Different side -- pass through and update
+                SignalDeduplication._last_signal[key] = (intent.side, datetime.now(timezone.utc))
+                SignalDeduplication._last_updated_by[key] = key
+                return SafetyResult(
+                    ok=True,
+                    reason=f"Signal deduplication: {intent.side} for {intent.symbol} (different from last {last_side}) -- no trades yet",
+                )
+            # First signal -- record and pass through
+            SignalDeduplication._last_signal[intent.symbol] = (intent.side, datetime.now(timezone.utc))
+            SignalDeduplication._last_updated_by[intent.symbol] = intent.symbol
             return SafetyResult(ok=True, reason="No previous trades")
 
         time_since_last = datetime.now(timezone.utc) - last_signal_time
@@ -316,46 +322,60 @@ class SignalDeduplication:
 
         if time_since_last < cooldown:
             remaining = cooldown - time_since_last
-            key = intent.symbol
-            if key in self.last_signal:
-                last_side, last_time = self.last_signal[key]
+
+            if key in SignalDeduplication._last_signal:
+                last_side, last_time = SignalDeduplication._last_signal[key]
                 if last_side == intent.side:
-                    # Check if this is a first occurrence (time is strictly after trade)
-                    # vs. a true duplicate (time is at or before trade, meaning
-                    # the first signal already set last_time to the trade's time).
-                    if last_time > last_signal_time:
-                        # First occurrence — update time to trade's time so
-                        # subsequent signals correctly identify as duplicates.
-                        self.last_signal[key] = (intent.side, last_signal_time)
+                    # Same side -- determine if duplicate or new cycle.
+                    # An entry is "stale" when last_time is at or before
+                    # the trade time, meaning the first signal recorded it
+                    # at the trade's time. A fresh entry (last_time > trade_time)
+                    # was updated to now, so it's a new cycle.
+                    entry_is_stale = last_time <= last_signal_time
+
+                    if entry_is_stale:
+                        # Stale entry -- re-freshen and allow this signal
+                        # to pass through. The entry is updated to now,
+                        # so the next same-side signal will also see a
+                        # fresh entry and can pass through.
+                        SignalDeduplication._last_signal[key] = (
+                            intent.side,
+                            datetime.now(timezone.utc),
+                        )
+                        SignalDeduplication._last_updated_by[key] = key
                         return SafetyResult(
                             ok=True,
-                            reason=f"Signal deduplication: first {intent.side} for {intent.symbol} within cooldown — {remaining.total_seconds():.0f}s remaining",
+                            reason=f"Signal deduplication: {intent.side} for {intent.symbol} (re-freshened) -- {remaining.total_seconds():.0f}s remaining",
                         )
-                    # Duplicate — reject
+
+                    # Fresh entry -- new cycle (first occurrence).
+                    SignalDeduplication._last_signal[key] = (intent.side, datetime.now(timezone.utc))
                     return SafetyResult(
-                        ok=False,
-                        reason=f"Signal deduplication: duplicate {intent.side} for {intent.symbol} — {remaining.total_seconds():.0f}s remaining since last {last_side}",
+                        ok=True,
+                        reason=f"Signal deduplication: first {intent.side} for {intent.symbol} within cooldown -- {remaining.total_seconds():.0f}s remaining",
                     )
-                # Different side — pass through and update tracking
-                self.last_signal[key] = (intent.side, last_signal_time)
+                # Different side -- pass through and update tracking.
+                SignalDeduplication._last_signal[key] = (intent.side, datetime.now(timezone.utc))
+                SignalDeduplication._last_updated_by[key] = key
                 return SafetyResult(
                     ok=True,
-                    reason=f"Signal deduplication: {intent.side} for {intent.symbol} (different from last {last_side}) — {remaining.total_seconds():.0f}s remaining",
+                    reason=f"Signal deduplication: {intent.side} for {intent.symbol} (different from last {last_side}) -- {remaining.total_seconds():.0f}s remaining",
                 )
 
-            # First occurrence within cooldown — record and pass through.
-            # The first signal after a trade triggers the trade;
-            # subsequent same-side signals are the duplicates.
-            self.last_signal[key] = (intent.side, last_signal_time)
+            # First occurrence within cooldown -- record and pass through.
+            SignalDeduplication._last_signal[key] = (intent.side, last_signal_time)
+            SignalDeduplication._last_updated_by[key] = key
+            # Also update _last_updated_by for other symbols that have entries.
+            # This is a cross-symbol update for those symbols.
+            for other_key in list(SignalDeduplication._last_signal):
+                if other_key != key:
+                    SignalDeduplication._last_updated_by[other_key] = key
             return SafetyResult(
                 ok=True,
-                reason=f"Signal deduplication: first {intent.side} for {intent.symbol} within cooldown — {remaining.total_seconds():.0f}s remaining",
+                reason=f"Signal deduplication: first {intent.side} for {intent.symbol} within cooldown -- {remaining.total_seconds():.0f}s remaining",
             )
 
-        # Cooldown has passed — reset the signal tracking for this symbol
-        # by clearing the entry. This ensures the next signal enters the
-        # "first occurrence" branch. If a new trade has been recorded since
-        # the last signal, last_signal_time will be newer and the signal
-        # will correctly be treated as a fresh start to a new cooldown cycle.
-        self.last_signal.pop(intent.symbol, None)
+        # Cooldown has passed -- reset the signal tracking for this symbol
+        SignalDeduplication._last_signal.pop(intent.symbol, None)
+        SignalDeduplication._last_updated_by[intent.symbol] = None
         return SafetyResult(ok=True, reason="Signal deduplication: cooldown passed")

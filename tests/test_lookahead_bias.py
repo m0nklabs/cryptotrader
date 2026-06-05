@@ -336,3 +336,78 @@ class TestPaperExecutorLookaheadBias:
         assert current_order is not None
         assert current_order.status == "FILLED"
         assert current_order.filled_at == price_time_1
+
+    def test_strict_chronological_multi_session(self):
+        """Strict chronological ordering: no future data leaks into past sessions.
+
+        Simulates three back-to-back sessions where:
+        - Session 1: order placed at t=0, price update at t=0 -> fills
+        - Session 2: order placed at t=5, price update at t=5 -> fills
+        - Session 3: order placed at t=10, price update at t=10 -> fills
+        - Then replay session 1's price update: should NOT refill session 2/3 orders
+        """
+        executor = PaperExecutor()
+
+        # Session 1: order placed and filled at t=0
+        t0 = datetime(2026, 6, 1, 10, 0, 0, tzinfo=timezone.utc)
+        order1 = executor.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("1"),
+            order_type="limit",
+            limit_price=Decimal("50000"),
+            price_update_time=t0,
+        )
+        filled1 = executor.update_market_price("BTCUSD", Decimal("49999"), price_update_time=t0)
+        assert len(filled1) == 1
+        assert filled1[0].order_id == order1.order_id
+        assert filled1[0].filled_at == t0
+
+        # Session 2: order placed at t=5min, price update at t=5min
+        t5 = datetime(2026, 6, 1, 10, 5, 0, tzinfo=timezone.utc)
+        order2 = executor.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("1"),
+            order_type="limit",
+            limit_price=Decimal("48000"),
+            price_update_time=t5,
+        )
+        filled2 = executor.update_market_price("BTCUSD", Decimal("47999"), price_update_time=t5)
+        assert len(filled2) == 1
+        assert filled2[0].order_id == order2.order_id
+        assert filled2[0].filled_at == t5
+
+        # Session 3: order placed at t=10min, price update at t=10min
+        t10 = datetime(2026, 6, 1, 10, 10, 0, tzinfo=timezone.utc)
+        order3 = executor.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("1"),
+            order_type="limit",
+            limit_price=Decimal("47000"),
+            price_update_time=t10,
+        )
+        filled3 = executor.update_market_price("BTCUSD", Decimal("46999"), price_update_time=t10)
+        assert len(filled3) == 1
+        assert filled3[0].order_id == order3.order_id
+        assert filled3[0].filled_at == t10
+
+        # Verify chronological ordering
+        assert t0 < t5 < t10
+        assert filled1[0].filled_at < filled2[0].filled_at < filled3[0].filled_at
+
+        # Replay t0 price update: should NOT refill order2 or order3
+        # because they were created AFTER t0
+        order2_before = executor.get_order(order2.order_id)
+        order3_before = executor.get_order(order3.order_id)
+        assert order2_before.status == "FILLED"
+        assert order3_before.status == "FILLED"
+
+        replay_filled = executor.update_market_price("BTCUSD", Decimal("49999"), price_update_time=t0)
+        # No new fills since order1 was already removed from order book
+        # and orders 2,3 have created_at > t0
+        assert all(f.order_id != order2.order_id for f in replay_filled)
+        assert all(f.order_id != order3.order_id for f in replay_filled)
+        assert executor.get_order(order2.order_id).status == "FILLED"
+        assert executor.get_order(order3.order_id).status == "FILLED"

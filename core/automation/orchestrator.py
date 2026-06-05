@@ -37,7 +37,7 @@ from core.execution.interfaces import OrderExecutor
 from core.execution.bitfinex_live import create_bitfinex_live_executor
 from core.execution.paper import PaperExecutor
 from core.backtest.strategy import Signal, Strategy
-from core.risk.drawdown import DrawdownConfig, DrawdownMonitor
+from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
 from core.risk.limits import ExposureChecker, ExposureLimits
 from core.types import Candle, ExecutionResult, OrderIntent
 
@@ -109,8 +109,11 @@ class OrchestratorConfig:
     max_iterations: Optional[int] = None
 
     # Drawdown limits (as percentages, e.g., 0.05 = 5%)
+    # Default to 10% for both daily and total drawdown as the task requires.
     max_daily_drawdown: Decimal | None = None
     max_total_drawdown: Decimal | None = None
+    drawdown_recovery_threshold: Decimal | None = None  # Hysteresis: recover at lower threshold
+    signal_filtering_enabled: bool = True  # Active drawdown-based signal filtering
 
     # Exposure limits
     max_position_size_per_symbol: Decimal | None = None
@@ -155,15 +158,33 @@ class StrategyOrchestrator:
         self._running = False
         self._iteration = 0
 
-        # Drawdown monitoring
+        # Set sensible defaults for drawdown (10% as required by task)
+        if config.max_daily_drawdown is None:
+            config.max_daily_drawdown = Decimal("0.10")
+        if config.max_total_drawdown is None:
+            config.max_total_drawdown = Decimal("0.10")
+        if config.drawdown_recovery_threshold is None:
+            # Hysteresis: recover at 8% (2% below 10% pause threshold)
+            config.drawdown_recovery_threshold = Decimal("0.08")
+
+        # Drawdown monitoring with active signal filtering
         self.drawdown_monitor = DrawdownMonitor(
             config=DrawdownConfig(
                 max_daily_drawdown=config.max_daily_drawdown,
                 max_total_drawdown=config.max_total_drawdown,
+                drawdown_recovery_threshold=config.drawdown_recovery_threshold,
+                signal_filtering_enabled=config.signal_filtering_enabled,
             ),
         )
         # Initialize with starting balance
         self.drawdown_monitor.update_balance(self.current_balance)
+
+        # Active drawdown signal filter (high-leverage risk control)
+        self.drawdown_filter = DrawdownSignalFilter(
+            monitor=self.drawdown_monitor,
+            max_daily_drawdown=config.max_daily_drawdown,
+            max_total_drawdown=config.max_total_drawdown,
+        )
 
         # Exposure checking
         self.exposure_checker = ExposureChecker(
@@ -258,10 +279,24 @@ class StrategyOrchestrator:
 
             logger.info(f"Signal for {symbol}: {signal.side} (strength={signal.strength})")
 
-            # 3. Get current price
+            # 3. Check drawdown signal filter (active filtering before execution)
+            if self.config.signal_filtering_enabled:
+                should_filter, filter_reason = self.drawdown_filter.should_filter_signal()
+                if should_filter:
+                    logger.info(f"Drawdown signal filter: {filter_reason}")
+                    self.audit_logger.log_trade_rejected(symbol, f"Drawdown filter: {filter_reason}")
+                    return TradeDecision(
+                        symbol=symbol,
+                        signal=signal,
+                        timestamp=datetime.now(timezone.utc),
+                        safety_result=SafetyResult(ok=False, reason=f"Drawdown filter: {filter_reason}"),
+                        reason=f"Drawdown filter: {filter_reason}",
+                    )
+
+            # 4. Get current price
             current_price = await self.price_provider.get_current_price(symbol)
 
-            # 4. Build order intent
+            # 5. Build order intent
             intent = OrderIntent(
                 exchange=self.config.exchange,
                 symbol=symbol,
@@ -270,7 +305,7 @@ class StrategyOrchestrator:
                 order_type="market",
             )
 
-            # 5. Run safety checks
+            # 6. Run safety checks
             safety_checks = self._build_safety_checks(symbol, current_price=current_price)
             safety_result = run_safety_checks(checks=safety_checks, intent=intent)
 
@@ -285,7 +320,7 @@ class StrategyOrchestrator:
                     reason=f"Safety check failed: {safety_result.reason}",
                 )
 
-            # 5b. Human approval gate for large trades
+            # 6b. Human approval gate for large trades
             if self.config.approval_threshold is not None:
                 notional = intent.amount * current_price
                 if notional >= self.config.approval_threshold:
@@ -399,6 +434,19 @@ class StrategyOrchestrator:
             self.positions[symbol] = current + market_value
         else:
             self.positions[symbol] = current - market_value
+
+    def get_drawdown_status(self) -> dict:
+        """Get comprehensive drawdown status for monitoring.
+        
+        Returns:
+            Dict with all drawdown-related state.
+        """
+        return {
+            **self.drawdown_filter.get_filter_status(),
+            "daily_pnl": float(self.daily_pnl),
+            "current_balance": float(self.current_balance),
+            "positions": {k: float(v) for k, v in self.positions.items()},
+        }
 
     async def run_once(self) -> list[TradeDecision]:
         """Run one iteration of the trading loop."""

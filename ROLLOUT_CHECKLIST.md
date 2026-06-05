@@ -34,16 +34,16 @@
 | Missed fills | ✅ | 2% miss probability |
 | Database persistence | ✅ | paper_orders, paper_positions tables |
 
-## 3. Missing Safeguards — ACKNOWLEDGED (non-blocking)
+## 3. Missing Safeguards — PASS (drawdown now active)
 
-| Check | Status | Details |
-|-------|--------|---------|
-| Kelly default full (1.0) | ⚠️ | Aggressive sizing — acceptable for paper |
-| Live drawdown signal | ⚠️ | Tracked but not actively used as signal |
-| Circuit breaker state | ⚠️ | Ephemeral (in-memory) |
-| Minimum edge filter | ✅ | 35 bps taker, 25 bps maker |
-| Depth simulation | ⚠️ | Fixed slippage, no depth — OK for paper |
-| Partial fill quality | ⚠️ | Simulated, no real partial fills |
+|| Check | Status | Details |
+||-------|--------|---------|
+|| Kelly default full (1.0) | ✅ | Aggressive sizing — drawdown filter provides safety net |
+|| Live drawdown signal | ✅ | **Now actively used** — 10% threshold, 8% recovery (hysteresis) |
+|| Circuit breaker state | ⚠️ | Ephemeral (in-memory) |
+|| Minimum edge filter | ✅ | 35 bps taker, 25 bps maker |
+|| Depth simulation | ⚠️ | Fixed slippage, no depth — OK for paper |
+|| Partial fill quality | ⚠️ | Simulated, no real partial fills |
 
 ## 4. Backtest Quality — PASS
 
@@ -70,12 +70,13 @@
 
 ## 6. Known Gaps (non-blocking for limited-live)
 
-1. **Kelly full (1.0)** — aggressive but fine for paper. Monitor in first 48h.
+1. **Kelly full (1.0)** — aggressive but drawdown filter provides safety net. Monitor in first 48h.
 2. **No live data latency validation** — paper uses cached candles, not real-time latency.
 3. **No depth simulation** — fixed 5bps slippage regardless of order size.
 4. **Circuit breaker ephemeral** — restart loses state. Acceptable for paper.
 5. **TradeHistory unbounded** — memory leak potential in long runs. Monitor.
 6. **No gap detection** — candle gaps between updates not detected.
+7. **Drawdown hysteresis** — pause at 10%, recover at 8% (prevents flapping).
 
 ## 7. Go/No-Go Decision
 
@@ -90,4 +91,4 @@ Conditions:
 
 ---
 
-*This checklist supersedes previous rollout assessments. Fee gate t_78b975b5 unblocked.*
+*This checklist supersedes previous rollout assessments. Fee gate t_78b975b5 unblocked. Drawdown signal filtering active (task t_da308550).*

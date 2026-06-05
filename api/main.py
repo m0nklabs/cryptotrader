@@ -97,12 +97,30 @@ def _load_runtime_env() -> dict[str, str]:
 
 
 def _get_database_url() -> str:
-    """Resolve DATABASE_URL from environment or the repo-local .env file."""
+    """Resolve DATABASE_URL from environment or the repo-local .env file.
+
+    Resolution order (highest to lowest priority):
+    1. Process environment (os.environ) — set by systemd Environment= or shell.
+    2. Runtime env file — loaded via python-dotenv with override=False.
+    3. Raise RuntimeError if neither provides a non-empty value.
+
+    The runtime env file is loaded first as a base layer. If os.environ already
+    has DATABASE_URL (e.g. from systemd), it takes priority and is never
+    overwritten by the env file.
+    """
+    # Load runtime env file first (acts as base layer, writes to os.environ
+    # if the key is not already set).
+    runtime_env = _load_runtime_env()
+
+    # Check process environment (takes priority over env file).
+    # os.environ may have a value from systemd or a previous load_dotenv call.
     database_url = os.environ.get("DATABASE_URL")
     if database_url and database_url.strip():
         return database_url
 
-    runtime_env = _load_runtime_env()
+    # Fall back to parsed values from the env file (dotenv_values reads
+    # directly from the file, not from os.environ, so this picks up the
+    # correct value even when load_dotenv didn't overwrite os.environ).
     runtime_database_url = runtime_env.get("DATABASE_URL")
     if runtime_database_url and runtime_database_url.strip():
         return runtime_database_url
@@ -355,57 +373,17 @@ class FeesEstimateResponse(BaseModel):
 async def health() -> dict[str, Any]:
     """Health check endpoint.
 
+    Returns a simple status response with no database queries.
+
     Returns:
-        JSON with database connectivity status and schema information.
-
-    Raises:
-        HTTPException: If database connection fails.
+        JSON with status, uptime, and version.
     """
-    try:
-        stores = _get_stores()
-        engine = stores._get_engine()  # noqa: SLF001
-        _, text = stores._require_sqlalchemy()  # noqa: SLF001
-
-        # Check database connectivity and candles table
-        with engine.begin() as conn:
-            # Verify candles table exists
-            result = conn.execute(
-                text(
-                    """
-                    SELECT COUNT(*)
-                    FROM information_schema.tables
-                    WHERE table_name = 'candles'
-                    """
-                )
-            ).scalar()
-
-            candles_table_exists = result > 0
-
-            # Get total candle count if table exists
-            total_candles = 0
-            if candles_table_exists:
-                total_candles = conn.execute(text("SELECT COUNT(*) FROM candles")).scalar() or 0
-
-        return {
-            "status": "ok",
-            "database": {
-                "connected": True,
-                "candles_table_exists": candles_table_exists,
-                "total_candles": total_candles,
-            },
-        }
-
-    except Exception as e:
-        raise HTTPException(
-            status_code=503,
-            detail={
-                "status": "error",
-                "database": {
-                    "connected": False,
-                    "error": str(e),
-                },
-            },
-        ) from e
+    uptime_seconds = int(time.time() - _app_start_time)
+    return {
+        "status": "ok",
+        "uptime_seconds": uptime_seconds,
+        "version": app.version,
+    }
 
 
 @app.get("/ingestion/status")

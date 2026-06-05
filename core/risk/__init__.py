@@ -3,7 +3,12 @@
 Position sizing, exposure limits, and drawdown controls.
 """
 
-from .drawdown import DrawdownConfig, DrawdownMonitor, DrawdownState
+from .drawdown import (
+    DrawdownConfig,
+    DrawdownMonitor,
+    DrawdownSignalFilter,
+    DrawdownState,
+)
 from .limits import ExposureChecker, ExposureLimits, RiskLimits
 from .sizing import PositionSize, calculate_position_size
 
@@ -19,4 +24,5 @@ __all__ = [
     "DrawdownConfig",
     "DrawdownMonitor",
     "DrawdownState",
+    "DrawdownSignalFilter",
 ]

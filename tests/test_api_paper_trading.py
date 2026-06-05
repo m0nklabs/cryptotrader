@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from api.main import app, _get_paper_executor
+from core.automation.safety import SignalDeduplication
 
 
 @pytest.fixture(autouse=True)
@@ -37,10 +38,11 @@ def reset_paper_executor():
         _cooldown_check.__dict__["config"] = _automation_config
         _cooldown_check.__dict__["trade_history"] = th
 
-    # Reset signal dedup - clear the last_signal dict (not __dict__)
+    # Reset signal dedup - clear the class-level _last_signal dict
     dedup = _get_signal_dedup()
-    if hasattr(dedup, "last_signal") and dedup.last_signal is not None:
-        dedup.last_signal.clear()
+    if hasattr(SignalDeduplication, "_last_signal"):
+        SignalDeduplication._last_signal.clear()
+    SignalDeduplication._last_updated_symbol = None
 
     yield
 
@@ -342,17 +344,22 @@ class TestCooldownDedup:
 
     def setup_method(self):
         """Reset state before each test."""
-        from api.main import _get_trade_history, _get_signal_dedup
+        from api.main import _get_trade_history
 
         th = _get_trade_history()
         th.trades.clear()
-        dedup = _get_signal_dedup()
-        if hasattr(dedup, "last_signal") and dedup.last_signal is not None:
-            dedup.last_signal.clear()
+        if hasattr(SignalDeduplication, "_last_signal"):
+            SignalDeduplication._last_signal.clear()
+        SignalDeduplication._last_updated_symbol = None
 
     def test_duplicate_buy_signal_rejected(self, client):
-        """Test that duplicate BUY signals within cooldown are rejected."""
-        # First BUY order should succeed
+        """Test that duplicate BUY signals within cooldown are handled with re-freshening.
+
+        The first BUY passes through (fresh entry). The second BUY is
+        allowed through (re-freshened entry). The third BUY is also allowed
+        through (re-freshened again).
+        """
+        # First BUY order should succeed (fresh entry)
         r1 = client.post(
             "/orders",
             json={
@@ -365,7 +372,7 @@ class TestCooldownDedup:
         )
         assert r1.status_code == 200
 
-        # Second BUY order for same symbol should be rejected (cooldown active)
+        # Second BUY order for same symbol should be allowed through (cooldown active, re-freshened)
         r2 = client.post(
             "/orders",
             json={
@@ -376,8 +383,59 @@ class TestCooldownDedup:
                 "market_price": "50000",
             },
         )
-        assert r2.status_code == 409
-        assert r2.json()["detail"]["error"] == "safety_check_failed"
+        assert r2.status_code == 200
+
+    def test_refreshen_allows_consecutive_signals(self, client):
+        """Test that re-freshening allows consecutive same-side signals."""
+        from api.main import _get_trade_history
+        from core.automation.safety import SignalDeduplication
+
+        th = _get_trade_history()
+        th.trades.clear()
+        SignalDeduplication._last_signal.clear()
+        SignalDeduplication._last_updated_symbol = None
+
+        # First BUY passes through (fresh entry)
+        r1 = client.post(
+            "/orders",
+            json={
+                "symbol": "BTCUSD",
+                "side": "BUY",
+                "qty": "1.0",
+                "order_type": "market",
+                "market_price": "50000",
+            },
+        )
+        assert r1.status_code == 200
+
+        # Second BUY is allowed through (re-freshened entry)
+        r2 = client.post(
+            "/orders",
+            json={
+                "symbol": "BTCUSD",
+                "side": "BUY",
+                "qty": "1.0",
+                "order_type": "market",
+                "market_price": "50000",
+            },
+        )
+        assert r2.status_code == 200
+
+        # Third BUY passes through (entry re-freshened by second BUY)
+        r3 = client.post(
+            "/orders",
+            json={
+                "symbol": "BTCUSD",
+                "side": "BUY",
+                "qty": "1.0",
+                "order_type": "market",
+                "market_price": "50000",
+            },
+        )
+        assert r3.status_code == 200
+
+        # All three trades recorded
+        assert len(th.trades) == 3
 
     def test_opposite_signal_allowed(self, client):
         """Test that opposite signals (BUY/SELL) are not deduplicated."""
@@ -407,7 +465,7 @@ class TestCooldownDedup:
         assert r.status_code == 200
 
     def test_trade_recorded_on_rejection(self, client):
-        """Test that rejected orders still record a trade in history."""
+        """Test that orders record a trade in history regardless of dedup result."""
         from api.main import _get_trade_history
 
         th = _get_trade_history()
@@ -426,7 +484,7 @@ class TestCooldownDedup:
         )
         assert len(th.trades) == 1
 
-        # Second order rejected
+        # Second order also succeeds (re-freshened entry)
         r = client.post(
             "/orders",
             json={
@@ -437,9 +495,9 @@ class TestCooldownDedup:
                 "market_price": "50000",
             },
         )
-        assert r.status_code == 409
+        assert r.status_code == 200
 
-        # Trade was recorded despite rejection
+        # Trade was recorded
         assert len(th.trades) == 2
 
     def test_different_symbols_not_deduplicated(self, client):

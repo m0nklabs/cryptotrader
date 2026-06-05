@@ -58,6 +58,8 @@ class PaperExecutor:
         *,
         database_url: Optional[str] = None,
         fee_model: Optional[FeeModel] = None,
+        transfer_model: Optional["TransferFeeModel"] = None,
+        funding_model: Optional["FundingRateModel"] = None,
         default_slippage_bps: Decimal = Decimal("5"),
         partial_fill_prob: Decimal = Decimal("0.9"),  # 90% chance of partial fill
         missed_fill_prob: Decimal = Decimal("0.02"),  # 2% chance of missed fill
@@ -68,6 +70,8 @@ class PaperExecutor:
         Args:
             database_url: Optional PostgreSQL connection URL for persistence
             fee_model: Fee model for realistic cost estimation. Defaults to standard Bitfinex-like fees.
+            transfer_model: Transfer fee model for withdrawal/deposit/network fees.
+            funding_model: Funding rate model for margin position holding costs.
             default_slippage_bps: Default slippage in basis points for market orders
             partial_fill_prob: Probability of a partial fill (0-1)
             missed_fill_prob: Probability of a missed fill (0-1)
@@ -75,6 +79,8 @@ class PaperExecutor:
         """
         self._database_url = database_url
         self._fee_model = fee_model or FeeModel()
+        self._transfer_model = transfer_model or self._get_transfer_fee_model()
+        self._funding_model = funding_model or self._get_funding_rate_model()
         self._default_slippage_bps = default_slippage_bps
         self._partial_fill_prob = partial_fill_prob
         self._missed_fill_prob = missed_fill_prob
@@ -87,9 +93,39 @@ class PaperExecutor:
         self._total_fees: Decimal = Decimal("0")
         self._total_fees_by_symbol: dict[str, Decimal] = {}
 
+    def _get_transfer_fee_model(self) -> "TransferFeeModel":
+        """Lazy import of TransferFeeModel to avoid circular imports."""
+        from core.fees.proof_gate import TransferFeeModel
+        return TransferFeeModel()
+
+    def _get_funding_rate_model(self) -> "FundingRateModel":
+        """Lazy import of FundingRateModel to avoid circular imports."""
+        from core.fees.proof_gate import FundingRateModel
+        return FundingRateModel()
+
     def get_fee_model(self) -> FeeModel:
         """Return the current fee model."""
         return self._fee_model
+
+    def get_transfer_model(self) -> TransferFeeModel:
+        """Return the current transfer fee model."""
+        return self._transfer_model
+
+    def get_funding_model(self) -> FundingRateModel:
+        """Return the current funding rate model."""
+        return self._funding_model
+
+    @staticmethod
+    def _extract_currency(symbol: str) -> str:
+        """Extract base currency from a trading symbol.
+
+        Args:
+            symbol: Trading symbol, e.g. 'BTCUSD', 'ETHUSD', 'LTCUSD'
+
+        Returns:
+            Base currency, e.g. 'BTC', 'ETH', 'LTC'
+        """
+        return symbol.upper()[:3]
 
     def get_total_fees(self) -> Decimal:
         """Return total fees paid across all orders."""
@@ -130,6 +166,7 @@ class PaperExecutor:
         slippage_bps: Optional[Decimal] = None,
         fee_tier: Literal["maker", "taker"] = "taker",
         price_update_time: Optional[datetime] = None,
+        days_held: Decimal = Decimal("1"),
     ) -> PaperOrder:
         """Execute a paper trading order.
 
@@ -146,6 +183,8 @@ class PaperExecutor:
                 If provided, used for created_at and filled_at instead of
                 datetime.now(), preventing lookahead bias when the order is
                 evaluated against a price update at a specific time.
+            days_held: Number of days the position is held (for funding rate calculation).
+                Used for margin positions to compute funding cost.
 
         Returns:
             PaperOrder with execution details
@@ -173,6 +212,8 @@ class PaperExecutor:
         fill_qty = qty
         status = "PENDING"
         fees = Decimal("0")
+        transfer_fee = Decimal("0")
+        funding_fee = Decimal("0")
 
         if order_type == "market":
             assert market_price is not None
@@ -192,6 +233,20 @@ class PaperExecutor:
                 )
                 fees = cost_estimate.estimated_total_cost
 
+                # Add transfer fee (withdrawal/network)
+                currency = self._extract_currency(symbol)
+                transfer_fee = self._transfer_model.get_total_transfer_fee(
+                    currency, fill_qty, fee_type="withdrawal"
+                )
+
+                # Add funding fee for holding the position
+                # Update funding model's days_held before calculating
+                self._funding_model._days_held = days_held
+                funding_fee = self._funding_model.get_funding_cost(fill_notional)
+
+                # Total fees = base fees + transfer fee + funding fee
+                fees = fees + transfer_fee + funding_fee
+
             if status in ("FILLED", "PARTIAL"):
                 self._update_position(symbol, side, qty, fill_price)
         else:
@@ -210,6 +265,19 @@ class PaperExecutor:
                     taker=(fee_tier == "taker"),
                 )
                 fees = cost_estimate.estimated_total_cost
+
+                # Add transfer fee
+                currency = self._extract_currency(symbol)
+                transfer_fee = self._transfer_model.get_total_transfer_fee(
+                    currency, fill_qty, fee_type="withdrawal"
+                )
+
+                # Add funding fee
+                self._funding_model._days_held = days_held
+                funding_fee = self._funding_model.get_funding_cost(fill_notional)
+
+                # Total fees = base fees + transfer fee + funding fee
+                fees = fees + transfer_fee + funding_fee
 
         order = PaperOrder(
             order_id=order_id,

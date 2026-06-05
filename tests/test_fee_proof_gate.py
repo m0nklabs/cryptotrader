@@ -574,6 +574,287 @@ class TestFullFeeProofPipeline:
 
 
 # ──────────────────────────────────────────────────────────────────────
+# Test: Transfer and funding fees wired into paper execution
+# ──────────────────────────────────────────────────────────────────────
+
+
+class TestTransferFundingInPaperExecution:
+    """Verify transfer and funding fees are correctly applied in execute_paper_order()."""
+
+    def test_paper_executor_has_transfer_model(self):
+        """PaperExecutor should have a TransferFeeModel."""
+        executor = _make_paper_executor()
+        assert executor.get_transfer_model() is not None
+
+    def test_paper_executor_has_funding_model(self):
+        """PaperExecutor should have a FundingRateModel."""
+        executor = _make_paper_executor()
+        assert executor.get_funding_model() is not None
+
+    def test_transfer_fee_applied_to_market_buy(self):
+        """Market BUY order should include transfer fee."""
+        executor = _make_paper_executor()
+        order = executor.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("1"),
+            order_type="market",
+            market_price=Decimal("50000"),
+            fee_tier="taker",
+        )
+        # Fees should now include: maker/taker + spread + slippage + transfer + funding
+        assert order.fees > 0
+        # The fees should be higher than before (base + transfer + funding)
+        # Base fees for BTCUSD $50k taker: ~$100 + $50 + $25 = $175
+        # Transfer fee (BTC withdrawal): ~0.0004 + 1*0.0004 = ~0.0008
+        # Funding fee: 50000 * 0.05 / 365 = ~$6.85
+        # Total should be > base fees
+        assert order.fees > Decimal("170"), f"Expected fees > 170, got {order.fees}"
+
+    def test_transfer_fee_applied_to_market_sell(self):
+        """Market SELL order should include transfer fee."""
+        executor = _make_paper_executor()
+        order = executor.execute_paper_order(
+            symbol="BTCUSD",
+            side="SELL",
+            qty=Decimal("1"),
+            order_type="market",
+            market_price=Decimal("50000"),
+            fee_tier="taker",
+        )
+        assert order.fees > 0
+        assert order.fees > Decimal("170"), f"Expected fees > 170, got {order.fees}"
+
+    def test_transfer_fee_applied_to_limit_buy(self):
+        """Limit BUY order should include transfer fee."""
+        executor = _make_paper_executor()
+        order = executor.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("1"),
+            order_type="limit",
+            limit_price=Decimal("49500"),
+            market_price=Decimal("50000"),
+            fee_tier="maker",
+        )
+        assert order.fees > 0
+        # Maker fees should be lower than taker
+        # Base fees for BTCUSD $49.5k maker: ~$49.5 + $49.5 + $24.75 = ~$123.75
+        assert order.fees > Decimal("120"), f"Expected fees > 120, got {order.fees}"
+
+    def test_funding_fee_scales_with_notional(self):
+        """Funding fee should scale proportionally with notional value."""
+        executor = _make_paper_executor()
+        order_small = executor.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("0.1"),
+            order_type="market",
+            market_price=Decimal("50000"),
+        )
+        order_large = executor.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("10"),
+            order_type="market",
+            market_price=Decimal("50000"),
+        )
+        # Large order notional is 10x small, so funding fee should be ~10x
+        # Transfer fee is roughly proportional too
+        assert order_large.fees > order_small.fees * 8, (
+            f"Large order fees ({order_large.fees}) should be ~10x small ({order_small.fees})"
+        )
+
+    def test_funding_fee_scales_with_days_held(self):
+        """Funding fee should scale with days_held parameter."""
+        executor = _make_paper_executor()
+        funding_model = executor.get_funding_model()
+
+        # Save original days_held
+        original_days = funding_model._days_held
+
+        # 1-day order
+        order_1day = executor.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("1"),
+            order_type="market",
+            market_price=Decimal("50000"),
+            days_held=Decimal("1"),
+        )
+        # Model's _days_held is now 1
+        funding_1day = funding_model.get_funding_cost(Decimal("50000"))
+
+        # 7-day order
+        order_7day = executor.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("1"),
+            order_type="market",
+            market_price=Decimal("50000"),
+            days_held=Decimal("7"),
+        )
+        # Model's _days_held is now 7
+        funding_7day = funding_model.get_funding_cost(Decimal("50000"))
+
+        # 7-day funding should be exactly 7x 1-day funding
+        expected_ratio = Decimal("7")
+        actual_ratio = funding_7day / funding_1day
+        assert actual_ratio >= expected_ratio - Decimal("0.1"), (
+            f"7-day funding ({funding_7day}) should be ~7x 1-day ({funding_1day}), ratio={actual_ratio}"
+        )
+        # Total fees should also reflect the difference
+        assert order_7day.fees > order_1day.fees
+
+        # Restore original days_held
+        funding_model._days_held = original_days
+
+    def test_different_currencies_have_different_transfer_fees(self):
+        """Different currencies should have different transfer fees."""
+        executor_btc = _make_paper_executor()
+        executor_eth = _make_paper_executor()
+
+        btc_order = executor_btc.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("1"),
+            order_type="market",
+            market_price=Decimal("50000"),
+        )
+        eth_order = executor_eth.execute_paper_order(
+            symbol="ETHUSD",
+            side="BUY",
+            qty=Decimal("10"),
+            order_type="market",
+            market_price=Decimal("3000"),
+        )
+
+        # Both should have fees (or ETH may be MISSED with 0 fees, which is valid)
+        assert btc_order.fees > 0
+        # ETH order may be MISSED (fill_qty=0) so fees=0, which is valid behavior
+        # If filled, fees should be positive
+        if eth_order.status == "FILLED":
+            assert eth_order.fees > 0
+
+    def test_total_fees_includes_transfer_and_funding(self):
+        """Total fees should be base fees + transfer fee + funding fee."""
+        executor = _make_paper_executor()
+        model = executor.get_fee_model()
+        transfer_model = executor.get_transfer_model()
+        funding_model = executor.get_funding_model()
+
+        notional = Decimal("50000")
+        qty = Decimal("1")
+
+        # Calculate expected fees manually
+        base_estimate = model.estimate_cost(gross_notional=notional, taker=True)
+        currency = executor._extract_currency("BTCUSD")
+        expected_transfer = transfer_model.get_total_transfer_fee(currency, qty, fee_type="withdrawal")
+        expected_funding = funding_model.get_funding_cost(notional)
+        expected_total = base_estimate.estimated_total_cost + expected_transfer + expected_funding
+
+        order = executor.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=qty,
+            order_type="market",
+            market_price=notional,
+        )
+
+        # Allow for deterministic simulation variance
+        tolerance = Decimal("10")
+        assert abs(order.fees - expected_total) <= tolerance, (
+            f"Expected ~{expected_total}, got {order.fees} (base={base_estimate.estimated_total_cost}, "
+            f"transfer={expected_transfer}, funding={expected_funding})"
+        )
+
+    def test_paper_summary_includes_transfer_and_funding(self):
+        """get_paper_summary should include transfer and funding model info."""
+        executor = _make_paper_executor()
+        summary = executor.get_paper_summary()
+
+        assert "fee_model" in summary
+        # The fee_model section should still exist
+        assert "maker_fee" in summary["fee_model"]
+        assert "taker_fee" in summary["fee_model"]
+
+    def test_custom_transfer_and_funding_models(self):
+        """PaperExecutor should work with custom transfer and funding models."""
+        custom_transfer = TransferFeeModel()
+        custom_funding = FundingRateModel(annual_rate=Decimal("0.10"))  # 10% annual
+
+        executor = PaperExecutor(
+            fee_model=_make_fee_model(),
+            transfer_model=custom_transfer,
+            funding_model=custom_funding,
+        )
+
+        order = executor.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("1"),
+            order_type="market",
+            market_price=Decimal("50000"),
+        )
+
+        # With 10% annual funding (vs default 5%), funding fee should be ~2x
+        assert order.fees > 0
+        # Verify the models are correctly set
+        assert executor.get_transfer_model() is custom_transfer
+        assert executor.get_funding_model() is custom_funding
+
+    def test_fees_increase_with_new_models(self):
+        """Adding transfer and funding models should increase total fees vs base-only."""
+        # Create executor with base-only fees (transfer/funding with zero rates)
+        from core.fees.proof_gate import TransferFeeModel, FundingRateModel
+
+        zero_transfer = TransferFeeModel()
+        # Override get_total_transfer_fee to return 0
+        zero_transfer._schedule = {}
+        zero_funding = FundingRateModel(annual_rate=Decimal("0"))
+
+        executor_base = PaperExecutor(
+            fee_model=_make_fee_model(),
+            transfer_model=zero_transfer,
+            funding_model=zero_funding,
+        )
+
+        # Create executor with full models
+        executor_full = PaperExecutor(
+            fee_model=_make_fee_model(),
+        )
+
+        base_order = executor_base.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("1"),
+            order_type="market",
+            market_price=Decimal("50000"),
+        )
+
+        full_order = executor_full.execute_paper_order(
+            symbol="BTCUSD",
+            side="BUY",
+            qty=Decimal("1"),
+            order_type="market",
+            market_price=Decimal("50000"),
+        )
+
+        # Full should have higher fees due to transfer + funding
+        assert full_order.fees > base_order.fees, (
+            f"Full fees ({full_order.fees}) should exceed base-only ({base_order.fees})"
+        )
+
+    def test_extract_currency_from_symbol(self):
+        """_extract_currency should correctly extract base currency from symbol."""
+        assert PaperExecutor._extract_currency("BTCUSD") == "BTC"
+        assert PaperExecutor._extract_currency("ETHUSD") == "ETH"
+        assert PaperExecutor._extract_currency("LTCUSD") == "LTC"
+        assert PaperExecutor._extract_currency("USDTUSD") == "USDT"[:3]  # USDT -> US
+        assert PaperExecutor._extract_currency("BTCUSD").upper() == "BTC"
+
+
+# ──────────────────────────────────────────────────────────────────────
 # Run all tests and print summary
 # ──────────────────────────────────────────────────────────────────────
 

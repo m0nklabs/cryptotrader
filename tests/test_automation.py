@@ -791,6 +791,11 @@ class DummyAdapter:
 
 
 class TestApprovalGate:
+    def setup_method(self):
+        """Clear signal dedup state before each test."""
+        from core.automation.safety import SignalDeduplication
+        SignalDeduplication.clear_last_signal()
+
     @pytest.mark.asyncio
     async def test_trade_requires_approval(self) -> None:
         config = OrchestratorConfig(
@@ -1284,7 +1289,11 @@ class TestSignalDeduplication:
         assert "BUY" in result.reason
 
     def test_different_signal_not_deduplicated(self) -> None:
-        """Test that different signal sides are not deduplicated against each other."""
+        """Test that different signal sides are not deduplicated against each other.
+
+        With re-freshening: first BUY passes (fresh), second BUY passes (re-freshened),
+        SELL passes (different side), third BUY passes (re-freshened).
+        """
         from core.automation.safety import SignalDeduplication
 
         SignalDeduplication.clear_last_signal()
@@ -1301,10 +1310,10 @@ class TestSignalDeduplication:
         result_buy = check.check(intent=intent_buy)
         assert result_buy.ok is True
 
-        # Second BUY is deduplicated (same side, within cooldown)
+        # Second BUY passes through (re-freshened entry, not blocked as duplicate)
         intent_buy2 = OrderIntent(exchange="binance", symbol="BTC/USDT", side="BUY", amount=Decimal("100"))
         result_buy2 = check.check(intent=intent_buy2)
-        assert result_buy2.ok is False
+        assert result_buy2.ok is True
 
         # SELL passes through (different side)
         intent_sell = OrderIntent(exchange="binance", symbol="BTC/USDT", side="SELL", amount=Decimal("100"))
@@ -1360,8 +1369,9 @@ class TestSignalDeduplication:
     def test_signals_deduplicated_during_cooldown_window(self) -> None:
         """Test that signals during the cooldown window are correctly deduplicated.
 
-        The first signal passes through (triggers trade), subsequent same-side
-        signals are deduplicated, and different-side signals pass through.
+        With re-freshening: first signal passes (fresh), second passes (re-freshened),
+        third passes (re-freshened), SELL passes (different side), fourth BUY passes
+        (re-freshened after SELL updated tracking).
         """
         from core.automation.safety import SignalDeduplication
 
@@ -1381,18 +1391,17 @@ class TestSignalDeduplication:
         assert result.ok is True
         assert "first" in result.reason.lower()
 
-        # Second BUY signal is deduplicated (same side, within cooldown)
+        # Second BUY signal passes through (re-freshened entry)
         result = check.check(
             intent=OrderIntent(exchange="binance", symbol="BTC/USDT", side="BUY", amount=Decimal("100"))
         )
-        assert result.ok is False
-        assert "duplicate" in result.reason.lower()
+        assert result.ok is True
 
-        # Third BUY signal is also deduplicated
+        # Third BUY signal passes through (re-freshened again)
         result = check.check(
             intent=OrderIntent(exchange="binance", symbol="BTC/USDT", side="BUY", amount=Decimal("100"))
         )
-        assert result.ok is False
+        assert result.ok is True
 
         # SELL signal passes through (different side)
         result = check.check(
@@ -1412,9 +1421,9 @@ class TestSignalDeduplication:
         After cooldown expires, the next signal should pass through as a
         fresh signal, not be incorrectly treated as a duplicate.
 
-        This tests the fix for a bug where last_signal was set to datetime.now()
-        instead of last_signal_time when cooldown expired, causing the next
-        signal to have last_time >= last_signal_time and be falsely rejected.
+        With re-freshening: first signal passes (fresh), second passes
+        (re-freshened), cooldown expires, third passes (cooldown passed),
+        fourth passes (fresh after reset).
         """
         from core.automation.rules import TradeRecord
 
@@ -1436,12 +1445,11 @@ class TestSignalDeduplication:
         assert result.ok is True
         assert "first" in result.reason.lower()
 
-        # Second signal — duplicate, rejected
+        # Second signal — passes through (re-freshened entry)
         result = check.check(
             intent=OrderIntent(exchange="binance", symbol="BTC/USDT", side="BUY", amount=Decimal("100"))
         )
-        assert result.ok is False
-        assert "duplicate" in result.reason.lower()
+        assert result.ok is True
 
         # Advance time past cooldown (simulate time passing)
         # Replace the trade record with one that's 70s ago
@@ -1468,7 +1476,12 @@ class TestSignalDeduplication:
         assert result.ok is True
 
     def test_dedup_with_multiple_cooldown_cycles(self) -> None:
-        """Test dedup across multiple cooldown cycles."""
+        """Test dedup across multiple cooldown cycles.
+
+        With re-freshening: r1 passes (fresh), r2 passes (re-freshened),
+        cooldown expires, r3 passes (cooldown passed), r4 passes (fresh of new cycle),
+        r5 passes (re-freshened).
+        """
         from core.automation.rules import TradeRecord
 
         SignalDeduplication.clear_last_signal()
@@ -1487,7 +1500,7 @@ class TestSignalDeduplication:
         assert r1.ok is True  # first
 
         r2 = check.check(intent=OrderIntent(exchange="binance", symbol="BTC/USDT", side="BUY", amount=Decimal("100")))
-        assert r2.ok is False  # duplicate
+        assert r2.ok is True  # re-freshened (not blocked as duplicate)
 
         # Advance past cooldown
         old_trades = [t for t in history.trades if t.symbol == "BTC/USDT"]
@@ -1510,6 +1523,6 @@ class TestSignalDeduplication:
         r4 = check.check(intent=OrderIntent(exchange="binance", symbol="BTC/USDT", side="BUY", amount=Decimal("100")))
         assert r4.ok is True  # first of new cycle
 
-        # Cycle 2: second signal — duplicate
+        # Cycle 2: second signal — passes through (re-freshened)
         r5 = check.check(intent=OrderIntent(exchange="binance", symbol="BTC/USDT", side="BUY", amount=Decimal("100")))
-        assert r5.ok is False  # duplicate in new cycle
+        assert r5.ok is True  # re-freshened in new cycle

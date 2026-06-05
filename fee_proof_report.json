@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-05-31T05:08:36.191751+00:00",
+  "timestamp": "2026-06-02T20:29:33.288782+00:00",
   "score": {
     "total_checks": 22,
     "passed_checks": 22,
@@ -46,11 +46,11 @@
     },
     {
       "check_name": "market_sell_fees",
-      "expected": "175.00000000",
-      "actual": "174.91254373",
+      "expected": "92.57500000",
+      "actual": "92.52873563",
       "tolerance_bps": "5",
       "passed": true,
-      "details": "Expected 175.00000000, got 174.91254373"
+      "details": "Expected 92.57500000, got 92.52873563"
     },
     {
       "check_name": "market_sell_slippage",

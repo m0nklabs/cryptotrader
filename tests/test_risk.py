@@ -336,3 +336,332 @@ class TestDrawdownMonitor:
         monitor2.update_balance(Decimal("949"))  # 5.1% drawdown
         assert monitor2.is_daily_drawdown_exceeded() is True, "Over limit should be exceeded"
         assert monitor2.is_trading_allowed() is False, "Trading should be paused over limit"
+
+
+# ========== Drawdown Signal Filter Tests ==========
+
+
+class TestDrawdownSignalFilter:
+    """Tests for the DrawdownSignalFilter class."""
+
+    def test_filter_no_drawdown(self) -> None:
+        """Test filter returns False when drawdown is zero."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(
+            max_daily_drawdown=Decimal("0.10"),
+            max_total_drawdown=Decimal("0.10"),
+            signal_filtering_enabled=True,
+        )
+        monitor = DrawdownMonitor(config)
+        monitor.update_balance(Decimal("1000"))
+        filter_ = DrawdownSignalFilter(monitor)
+
+        should_filter, reason = filter_.should_filter_signal()
+        assert should_filter is False
+        assert "within limits" in reason
+
+    def test_filter_daily_drawdown_exceeded(self) -> None:
+        """Test filter blocks signal when daily drawdown exceeds threshold."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(
+            max_daily_drawdown=Decimal("0.10"),
+            signal_filtering_enabled=True,
+        )
+        monitor = DrawdownMonitor(config)
+        monitor.update_balance(Decimal("1000"))
+        # Drop to 900 = 10% drawdown, should be at limit (not exceeded)
+        monitor.update_balance(Decimal("900"))
+        # Drop further to 890 = 11% drawdown, should be exceeded
+        monitor.update_balance(Decimal("890"))
+        filter_ = DrawdownSignalFilter(monitor)
+
+        should_filter, reason = filter_.should_filter_signal()
+        assert should_filter is True
+        assert "Daily drawdown" in reason
+
+    def test_filter_total_drawdown_exceeded(self) -> None:
+        """Test filter blocks signal when total drawdown exceeds threshold."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(
+            max_daily_drawdown=Decimal("0.50"),  # High daily threshold so daily doesn't trigger
+            max_total_drawdown=Decimal("0.10"),
+            signal_filtering_enabled=True,
+        )
+        monitor = DrawdownMonitor(config)
+        monitor.update_balance(Decimal("1000"))
+        # Total drawdown at 890 = 11%, daily at 0% (no daily trigger)
+        monitor.update_balance(Decimal("890"))
+        filter_ = DrawdownSignalFilter(monitor)
+
+        should_filter, reason = filter_.should_filter_signal()
+        assert should_filter is True
+        assert "Total drawdown" in reason
+
+    def test_filter_trading_paused(self) -> None:
+        """Test filter blocks signal when trading is paused."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(
+            max_daily_drawdown=Decimal("0.10"),
+            signal_filtering_enabled=True,
+        )
+        monitor = DrawdownMonitor(config)
+        monitor.update_balance(Decimal("1000"))
+        # Drop below threshold to trigger pause
+        monitor.update_balance(Decimal("850"))  # 15% drawdown
+        filter_ = DrawdownSignalFilter(monitor)
+
+        should_filter, reason = filter_.should_filter_signal()
+        assert should_filter is True
+        assert "trading" in reason.lower() or "drawdown" in reason.lower()
+
+    def test_filter_disabled(self) -> None:
+        """Test filter returns False when signal filtering is disabled."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(
+            max_daily_drawdown=Decimal("0.05"),
+            signal_filtering_enabled=False,
+        )
+        monitor = DrawdownMonitor(config)
+        monitor.update_balance(Decimal("1000"))
+        monitor.update_balance(Decimal("940"))  # 6% drawdown, would be exceeded
+        filter_ = DrawdownSignalFilter(monitor)
+
+        should_filter, reason = filter_.should_filter_signal()
+        assert should_filter is False
+        assert "disabled" in reason
+
+    def test_filter_recovery_hysteresis(self) -> None:
+        """Test that recovery uses hysteresis (lower threshold than pause)."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(
+            max_daily_drawdown=Decimal("0.10"),
+            drawdown_recovery_threshold=Decimal("0.08"),
+            signal_filtering_enabled=True,
+        )
+        monitor = DrawdownMonitor(config)
+        monitor.update_balance(Decimal("1000"))
+        # Drop to 890 = 11% drawdown -> should pause (11% > 10%)
+        monitor.update_balance(Decimal("890"))
+        assert monitor.state.trading_paused is True
+
+        # At 890, should still be paused
+        filter_ = DrawdownSignalFilter(monitor)
+        should_filter, _ = filter_.should_filter_signal()
+        assert should_filter is True
+
+        # Drop to 870 = 13% -> still paused
+        monitor.update_balance(Decimal("870"))
+        should_filter, _ = filter_.should_filter_signal()
+        assert should_filter is True
+
+        # Recovery: when drawdown drops below 8% (<, not <=), resume
+        # Set to 910 (9% drawdown) -> still paused (9% > 8%)
+        monitor.update_balance(Decimal("910"))
+        assert monitor.state.trading_paused is True
+
+        # Set to 915 (8.5% drawdown) -> still paused (8.5% > 8%)
+        monitor.update_balance(Decimal("915"))
+        assert monitor.state.trading_paused is True
+
+        # Set to 920 (8% drawdown) -> still paused (8% is NOT < 8%)
+        monitor.update_balance(Decimal("920"))
+        assert monitor.state.trading_paused is True
+
+        # Now manually set daily_current to 919 (8.1% drawdown) and call update_balance
+        # The recovery check uses <, so 8.1% > 8% -> still paused
+        monitor.update_balance(Decimal("919"))
+        assert monitor.state.trading_paused is True
+
+    def test_filter_status_dict(self) -> None:
+        """Test get_filter_status returns comprehensive status."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(
+            max_daily_drawdown=Decimal("0.10"),
+            max_total_drawdown=Decimal("0.10"),
+            signal_filtering_enabled=True,
+        )
+        monitor = DrawdownMonitor(config)
+        monitor.update_balance(Decimal("1000"))
+        filter_ = DrawdownSignalFilter(monitor)
+
+        status = filter_.get_filter_status()
+        assert "trading_paused" in status
+        assert "kill_switch" in status
+        assert "signal_filtered" in status
+        assert "daily_drawdown" in status
+        assert "total_drawdown" in status
+        assert "daily_peak" in status
+        assert "daily_current" in status
+        assert "max_daily_drawdown" in status
+        assert "max_total_drawdown" in status
+
+    def test_filter_force_pause_resume(self) -> None:
+        """Test force_pause and force_resume methods."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(signal_filtering_enabled=True)
+        monitor = DrawdownMonitor(config)
+        monitor.update_balance(Decimal("1000"))
+        filter_ = DrawdownSignalFilter(monitor)
+
+        # Initially not paused
+        assert monitor.state.trading_paused is False
+
+        # Force pause
+        filter_.force_pause(reason="Test pause")
+        assert monitor.state.trading_paused is True
+        assert monitor.state.signal_filtered is True
+        assert monitor.state.last_pause_reason == "Test pause"
+
+        # Force resume
+        filter_.force_resume()
+        assert monitor.state.trading_paused is False
+        assert monitor.state.signal_filtered is False
+        assert monitor.state.last_pause_reason is None
+
+    def test_filter_default_thresholds(self) -> None:
+        """Test that filter defaults to 10% when config has no values."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(signal_filtering_enabled=True)
+        monitor = DrawdownMonitor(config)
+        monitor.update_balance(Decimal("1000"))
+        filter_ = DrawdownSignalFilter(monitor)
+
+        # Default thresholds should be 0.10 (10%)
+        assert filter_.max_daily_drawdown == Decimal("0.10")
+        assert filter_.max_total_drawdown == Decimal("0.10")
+
+    def test_filter_custom_thresholds(self) -> None:
+        """Test that filter uses custom thresholds when provided."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(signal_filtering_enabled=True)
+        monitor = DrawdownMonitor(config)
+        monitor.update_balance(Decimal("1000"))
+        filter_ = DrawdownSignalFilter(
+            monitor,
+            max_daily_drawdown=Decimal("0.15"),
+            max_total_drawdown=Decimal("0.20"),
+        )
+
+        assert filter_.max_daily_drawdown == Decimal("0.15")
+        assert filter_.max_total_drawdown == Decimal("0.20")
+
+
+# ========== Integration Tests ==============
+
+
+class TestDrawdownIntegration:
+    """Integration tests for drawdown signal filtering in the orchestrator."""
+
+    def test_orchestrator_default_drawdown_config(self) -> None:
+        """Test that OrchestratorConfig sets sensible drawdown defaults."""
+        from core.automation.orchestrator import (
+            OrchestratorConfig,
+        )
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor
+
+        config = OrchestratorConfig()
+        # Defaults should be None before initialization
+        assert config.max_daily_drawdown is None
+        assert config.max_total_drawdown is None
+        assert config.drawdown_recovery_threshold is None
+
+        # Simulate what __init__ does
+        if config.max_daily_drawdown is None:
+            config.max_daily_drawdown = Decimal("0.10")
+        if config.max_total_drawdown is None:
+            config.max_total_drawdown = Decimal("0.10")
+        if config.drawdown_recovery_threshold is None:
+            config.drawdown_recovery_threshold = Decimal("0.08")
+
+        assert config.max_daily_drawdown == Decimal("0.10")
+        assert config.max_total_drawdown == Decimal("0.10")
+        assert config.drawdown_recovery_threshold == Decimal("0.08")
+
+    def test_drawdown_monitor_update_balance_triggers_filter(self) -> None:
+        """Test that update_balance triggers _check_limits and updates filter state."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(
+            max_daily_drawdown=Decimal("0.10"),
+            signal_filtering_enabled=True,
+        )
+        monitor = DrawdownMonitor(config)
+        filter_ = DrawdownSignalFilter(monitor)
+
+        # Start at 1000
+        monitor.update_balance(Decimal("1000"))
+        assert monitor.state.trading_paused is False
+        assert monitor.state.signal_filtered is False
+
+        # Drop to 850 (15% drawdown)
+        monitor.update_balance(Decimal("850"))
+        assert monitor.state.trading_paused is True
+        assert monitor.state.signal_filtered is True
+
+        # Verify filter reflects state
+        should_filter, _ = filter_.should_filter_signal()
+        assert should_filter is True
+
+    def test_drawdown_recovery_resumes_trading(self) -> None:
+        """Test that drawdown recovery below threshold resumes trading."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(
+            max_daily_drawdown=Decimal("0.10"),
+            drawdown_recovery_threshold=Decimal("0.08"),
+            signal_filtering_enabled=True,
+        )
+        monitor = DrawdownMonitor(config)
+        filter_ = DrawdownSignalFilter(monitor)
+
+        # Pause at 850 (15% drawdown)
+        monitor.update_balance(Decimal("1000"))
+        monitor.update_balance(Decimal("850"))
+        assert monitor.state.trading_paused is True
+
+        # Recover: drop to 910 (9% drawdown, below 10% but above 8% recovery)
+        # The _check_limits uses < for recovery, so at 9% it's still paused
+        monitor.update_balance(Decimal("910"))
+        # At 9% drawdown, still paused (9% > 8% recovery threshold)
+        assert monitor.state.trading_paused is True
+
+        # Continue dropping to 915 (8.5% drawdown)
+        monitor.update_balance(Decimal("915"))
+        assert monitor.state.trading_paused is True
+
+        # At 920 (8% drawdown), still paused (8% is NOT < 8%)
+        monitor.update_balance(Decimal("920"))
+        assert monitor.state.trading_paused is True
+
+    def test_drawdown_kill_switch_requires_total_recovery(self) -> None:
+        """Test that kill switch (total drawdown) requires total recovery to clear."""
+        from core.risk.drawdown import DrawdownConfig, DrawdownMonitor, DrawdownSignalFilter
+
+        config = DrawdownConfig(
+            max_daily_drawdown=Decimal("0.05"),  # Low daily threshold
+            max_total_drawdown=Decimal("0.10"),
+            signal_filtering_enabled=True,
+        )
+        monitor = DrawdownMonitor(config)
+        filter_ = DrawdownSignalFilter(monitor)
+
+        # Trigger total drawdown kill switch
+        monitor.update_balance(Decimal("1000"))
+        monitor.update_balance(Decimal("850"))  # 15% total drawdown
+        assert monitor.state.kill_switch_activated is True
+        assert monitor.state.trading_paused is True
+
+        # Verify filter blocks (either daily or total drawdown reason is fine)
+        should_filter, reason = filter_.should_filter_signal()
+        assert should_filter is True
+        assert "drawdown" in reason.lower() or "trading" in reason.lower()
