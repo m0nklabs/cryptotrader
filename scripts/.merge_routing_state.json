@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "last_run": "2026-06-10T11:04:47.029705+00:00",
+  "prs": {
+    "pr_377": {
+      "fingerprint": "0e10f892bdba7dfe",
+      "tier": "Tier 2 (Auto-Approve)",
+      "needs_pr": true,
+      "last_processed": "2026-06-10T11:04:47.028991+00:00",
+      "routed": true
+    },
+    "pr_376": {
+      "fingerprint": "642498b40f889427",
+      "tier": "Tier 1 (Manual-ready)",
+      "needs_pr": true,
+      "last_processed": "2026-06-10T11:04:47.029188+00:00",
+      "routed": true
+    },
+    "pr_375": {
+      "fingerprint": "c4108dcd6bea56e8",
+      "tier": "Tier 1 (Manual-ready)",
+      "needs_pr": true,
+      "last_processed": "2026-06-10T11:04:47.029285+00:00",
+      "routed": true
+    },
+    "pr_374": {
+      "fingerprint": "6b32b9aa231be940",
+      "tier": "Tier 2 (Auto-Approve)",
+      "needs_pr": true,
+      "last_processed": "2026-06-10T11:04:47.029374+00:00",
+      "routed": true
+    },
+    "pr_373": {
+      "fingerprint": "b450df12d8606c06",
+      "tier": "Tier 2 (Auto-Approve)",
+      "needs_pr": true,
+      "last_processed": "2026-06-10T11:04:47.029450+00:00",
+      "routed": true
+    },
+    "pr_362": {
+      "fingerprint": "dc8c8ed27aafe525",
+      "tier": "Tier 2 (Auto-Approve)",
+      "needs_pr": true,
+      "last_processed": "2026-06-10T11:04:47.029524+00:00",
+      "routed": true
+    }
+  },
+  "routed_prs": [
+    377,
+    376,
+    375,
+    374,
+    373,
+    362
+  ]
+}
