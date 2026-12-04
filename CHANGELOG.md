@@ -47,6 +47,8 @@
 - A risk limit only counts as supplied when it is a finite number; `"not
   configured"`, `NaN`, `Infinity` and booleans are treated as missing, so they
   cannot make a consensus executable.
+- It also has to be one of the cap names the risk layer reads, so a stray
+  numeric key cannot stand in for a limit.
 
 ## 2026-11-23
 ### Paper order fill contract, single-order GET and a working orders panel (issue #163)

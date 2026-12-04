@@ -881,3 +881,76 @@ def test_huge_integer_limit_abstains_instead_of_erroring(client, mock_ai_router,
     assert body["abstained"] is True
     assert any("risk_limits" in reason for reason in body["abstainReasons"])
     mock_ai_router.evaluate_opportunity.assert_called_once()
+
+
+def test_unrecognised_numeric_keys_are_not_limits() -> None:
+    """A stray numeric key must not stand in for a cap.
+
+    ``{"max_order_notional": null, "version": 2}`` would otherwise satisfy the
+    gate on a schema version and keep a provider BUY executable.
+    """
+    context = build_evaluation_context(
+        symbol="BTC/USD",
+        timeframe="1h",
+        now=_NOW,
+        candles=_candles(),
+        candles_as_of=_NOW,
+        portfolio={"total_value": 1000.0},
+        portfolio_as_of=_NOW,
+        risk_limits={"max_order_notional": None, "version": 2},
+    )
+
+    assert context.can_run is True
+    assert context.executable_ready is False
+    assert "risk_limits" in context.missing
+
+
+def test_recognised_cap_names_still_count() -> None:
+    """Every name the risk layer reads must satisfy the gate."""
+    from core.ai.context import RISK_LIMIT_KEYS
+
+    for key in ("max_risk_per_trade_pct", "max_positions", "max_exposure_pct"):
+        assert key in RISK_LIMIT_KEYS
+        context = build_evaluation_context(
+            symbol="BTC/USD",
+            timeframe="1h",
+            now=_NOW,
+            candles=_candles(),
+            candles_as_of=_NOW,
+            portfolio={"total_value": 1000.0},
+            portfolio_as_of=_NOW,
+            risk_limits={key: 1},
+        )
+        assert context.executable_ready is True, key
+
+
+def test_unknown_limits_abstain_at_the_http_boundary(client, mock_ai_router, crud_mocks) -> None:
+    """HTTP regression for the gate above."""
+    now = datetime.now(timezone.utc)
+    with (
+        patch(
+            "api.routes.ai._load_market_context",
+            new_callable=AsyncMock,
+            return_value=(_candles(close_time=now), now),
+        ),
+        patch(
+            "api.routes.ai._load_portfolio_context",
+            new_callable=AsyncMock,
+            return_value=({"total_value": 1000.0}, now),
+        ),
+    ):
+        response = _post_evaluate(
+            client,
+            mock_ai_router,
+            {
+                "symbol": "BTC/USD",
+                "timeframe": "1h",
+                "riskLimits": {"max_order_notional": None, "version": 2},
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["finalAction"] == "NEUTRAL"
+    assert body["abstained"] is True
+    assert any("risk_limits" in reason for reason in body["abstainReasons"])

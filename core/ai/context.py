@@ -275,11 +275,43 @@ def _is_usable_limit(value: Any) -> bool:
     return False
 
 
+RISK_LIMIT_KEYS = frozenset(
+    {
+        # core/risk/limits.py -RiskLimits / ExposureLimits
+        "max_order_notional",
+        "max_daily_trades",
+        "cooldown_seconds",
+        "max_position_size_per_symbol",
+        "max_total_exposure",
+        "max_correlated_exposure",
+        "max_positions",
+        # core/automation/rules.py -per-symbol and global automation limits
+        "max_position_size",
+        "max_daily_loss",
+        # core/ai/roles/strategist.py -the caps the strategist vetoes on
+        "max_exposure_pct",
+        "max_risk_per_trade_pct",
+    }
+)
+"""Names the risk layer actually reads, and nothing else.
+
+Taken from the models that consume them (``RiskLimits`` / ``ExposureLimits``,
+the automation rules and the strategist's veto check). A numeric value is not a
+limit by itself: ``{"max_order_notional": null, "version": 2}`` would otherwise
+satisfy the gate on a schema version, so an unrecognised key can never make a
+consensus executable. Extend this set when a cap is added to one of those models.
+"""
+
+
 def _usable_risk_limits(risk_limits: Any) -> dict[str, Any]:
     """The subset of the supplied limits that can actually gate execution."""
     if not isinstance(risk_limits, Mapping):
         return {}
-    return {key: value for key, value in risk_limits.items() if _is_usable_limit(value)}
+    return {
+        key: value
+        for key, value in risk_limits.items()
+        if key in RISK_LIMIT_KEYS and _is_usable_limit(value)
+    }
 
 
 def build_evaluation_context(

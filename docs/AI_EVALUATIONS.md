@@ -58,6 +58,12 @@ blocks every order) and still counts. A limit must also be a finite number:
 `"not configured"`, `NaN`, `Infinity` and booleans are configuration-shaped
 values that cannot gate an order, so they are treated as missing too.
 
+Finally, a cap only counts under a name the risk layer actually reads
+(`RISK_LIMIT_KEYS` in `core/ai/context.py`, taken from `RiskLimits` /
+`ExposureLimits`, the automation rules and the strategist's veto check). A
+numeric value is not a limit by itself — `{"max_order_notional": null,
+"version": 2}` would otherwise satisfy the gate on a schema version.
+
 "The last 200 closed rows" is enforced in the query on `close_time`, not assumed
 from the write path: the candle store persists whatever it is handed, so the
 still-forming bar can be present. It is not evidence yet, and selecting it would
