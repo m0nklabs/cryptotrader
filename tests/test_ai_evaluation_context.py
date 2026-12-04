@@ -581,3 +581,127 @@ def test_role_failures_are_reported(client, mock_ai_router, crud_mocks) -> None:
             "error": "timeout",
         }
     ]
+
+
+# ---------------------------------------------------------------------------
+# Closed-candle guard - the store has no closed-candle guarantee
+# ---------------------------------------------------------------------------
+
+
+class _FakeResult:
+    """Minimal stand-in for a SQLAlchemy result with mapping rows."""
+
+    def __init__(self, rows: list[dict]) -> None:
+        self._rows = rows
+
+    def mappings(self):
+        return self
+
+    def all(self):
+        return self._rows
+
+
+class _FakeSession:
+    """Records the statement and parameters it is asked to execute."""
+
+    def __init__(self, rows: list[dict] | None = None) -> None:
+        self._rows = rows or []
+        self.statement = ""
+        self.params: dict = {}
+
+    async def execute(self, statement, params):  # noqa: ANN001 - mirrors AsyncSession.execute
+        self.statement = str(statement)
+        self.params = dict(params)
+        return _FakeResult(self._rows)
+
+
+@pytest.mark.asyncio
+async def test_market_query_excludes_unclosed_candles() -> None:
+    """The forming bar must not be selected, or it can support a verdict.
+
+    The candle write path persists whatever it is handed, so nothing stops the
+    store from holding the current unfinished candle. Selecting it would either
+    mark the series stale (its close time lies ahead) or, inside the clock-skew
+    tolerance, let an unfinished bar count as evidence.
+    """
+    from api.routes import ai as ai_routes
+
+    session = _FakeSession()
+    candles, as_of = await ai_routes._load_market_context(
+        session, exchange="bitfinex", symbol="BTCUSD", timeframe="1h"
+    )
+
+    assert candles == []
+    assert as_of is None
+    assert "close_time <=" in session.statement
+    bound = session.params["closed_before"]
+    assert bound.tzinfo is None, "candles.close_time is a naive UTC TIMESTAMP"
+    age = (datetime.now(timezone.utc).replace(tzinfo=None) - bound).total_seconds()
+    assert -1 <= age < 60, f"closed_before bound is {age}s from now"
+
+
+# ---------------------------------------------------------------------------
+# Audit trail - the snapshot must survive the HTTP response
+# ---------------------------------------------------------------------------
+
+
+def _logged_snapshot(log_mock) -> dict:
+    """Extract the embedded context snapshot from the persisted reasoning."""
+    reasoning = log_mock.call_args.kwargs["reasoning"]
+    assert "Context snapshot:" in reasoning
+    return json.loads(reasoning.split("Context snapshot: ", 1)[1])
+
+
+def test_abstention_persists_the_context_snapshot(client, mock_ai_router, crud_mocks) -> None:
+    """An abstention must leave the evidence behind, not only in the response."""
+    with (
+        patch("api.routes.ai._load_market_context", new_callable=AsyncMock, return_value=([], None)),
+        patch(
+            "api.routes.ai._load_portfolio_context",
+            new_callable=AsyncMock,
+            return_value=({"total_value": 1000.0}, _NOW),
+        ),
+    ):
+        response = _post_evaluate(client, mock_ai_router, {"symbol": "BTC/USD", "timeframe": "1h"})
+
+    assert response.status_code == 200, response.text
+    snapshot = _logged_snapshot(crud_mocks)
+    assert snapshot["version"] == CONTEXT_VERSION
+    assert snapshot["canRun"] is False
+    assert "candles" in snapshot["missing"]
+
+
+def test_evaluated_decision_persists_the_context_snapshot(client, mock_ai_router, crud_mocks) -> None:
+    """The evaluated path needs the same audit metadata as the abstention path."""
+    now = datetime.now(timezone.utc)
+    with (
+        patch(
+            "api.routes.ai._load_market_context",
+            new_callable=AsyncMock,
+            return_value=(_candles(close_time=now), now),
+        ),
+        patch(
+            "api.routes.ai._load_portfolio_context",
+            new_callable=AsyncMock,
+            return_value=({"total_value": 1000.0}, now),
+        ),
+    ):
+        response = _post_evaluate(
+            client,
+            mock_ai_router,
+            {"symbol": "BTC/USD", "timeframe": "1h", "riskLimits": {"max_order_notional": 500.0}},
+        )
+
+    assert response.status_code == 200, response.text
+    snapshot = _logged_snapshot(crud_mocks)
+    assert snapshot["executableReady"] is True
+
+
+def test_legacy_path_persists_no_snapshot(client, mock_ai_router, crud_mocks) -> None:
+    """With assembly disabled there is no snapshot, so none may be recorded."""
+    response = _post_evaluate(
+        client, mock_ai_router, {"symbol": "BTC/USD", "timeframe": "1h", "buildContext": False}
+    )
+
+    assert response.status_code == 200, response.text
+    assert "Context snapshot:" not in crud_mocks.call_args.kwargs["reasoning"]

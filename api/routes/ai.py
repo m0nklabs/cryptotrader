@@ -7,6 +7,7 @@ Phase 2.1 (P2.1) implementation of issue #205.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import ssl
@@ -864,18 +865,35 @@ async def _load_market_context(
     timeframe: str,
     limit: int = CANDLE_CONTEXT_LIMIT,
 ) -> tuple[list[dict], datetime | None]:
-    """Read the most recent closed candles and the close time of the last one."""
+    """Read the most recent closed candles and the close time of the last one.
+
+    The store has no closed-candle guarantee: the write path persists whatever
+    candles it is handed, so the series can contain the still-forming bar. That
+    bar is not evidence yet — selecting it would either mark the whole series
+    stale (its close time lies ahead, which the classifier rejects) or, within
+    the clock-skew tolerance, let an unfinished bar support an executable
+    verdict. The bound is applied in SQL so the limit still returns a full
+    window of closed candles.
+    """
     result = await db.execute(
         text(
             """
             SELECT open_time, close_time, open, high, low, close, volume
             FROM candles
             WHERE exchange = :exchange AND symbol = :symbol AND timeframe = :timeframe
+              AND close_time <= :closed_before
             ORDER BY open_time DESC
             LIMIT :limit
             """
         ),
-        {"exchange": exchange, "symbol": symbol, "timeframe": timeframe, "limit": limit},
+        {
+            "exchange": exchange,
+            "symbol": symbol,
+            "timeframe": timeframe,
+            "limit": limit,
+            # candles.close_time is a naive UTC TIMESTAMP, so compare in kind.
+            "closed_before": datetime.now(timezone.utc).replace(tzinfo=None),
+        },
     )
     rows = list(result.mappings().all())
     rows.reverse()  # oldest first, matching the roles' expectations
@@ -973,6 +991,23 @@ def _abstain_reasoning(context: EvaluationContext) -> str:
     return f"Abstained - no executable recommendation possible ({reasons})."
 
 
+def _with_context_audit(reasoning: str, context: EvaluationContext | None) -> str:
+    """Append the context snapshot to the reasoning string that gets persisted.
+
+    ``ai_decisions`` has no free-form metadata column and adding one is a schema
+    migration, so without this the snapshot that justified (or blocked) a
+    decision would exist only in the HTTP response: an abstention would leave a
+    row saying "no market data" with no record of which inputs were checked,
+    how old they were or what was missing. Embedding the serialized snapshot
+    keeps a later audit able to reconstruct what the decision was built from
+    using a column that already exists.
+    """
+    if context is None:
+        return reasoning
+    snapshot = json.dumps(context.to_dict(), sort_keys=True)
+    return f"{reasoning}\n\nContext snapshot: {snapshot}"
+
+
 async def _abstain_without_evaluation(
     request: EvaluationRequest,
     context: EvaluationContext,
@@ -997,7 +1032,7 @@ async def _abstain_without_evaluation(
                 final_action="NEUTRAL",
                 final_confidence=0.0,
                 verdicts=[],
-                reasoning=reasoning,
+                reasoning=_with_context_audit(reasoning, context),
                 total_cost_usd=0.0,
                 total_latency_ms=0.0,
                 usage_records=[],
@@ -1189,7 +1224,7 @@ async def evaluate_opportunity(request: EvaluationRequest):
                 final_action=decision.final_action,
                 final_confidence=decision.final_confidence,
                 verdicts=verdict_dicts,
-                reasoning=decision.reasoning,
+                reasoning=_with_context_audit(decision.reasoning, context),
                 vetoed_by=decision.vetoed_by.value if decision.vetoed_by else None,
                 total_cost_usd=decision.total_cost_usd,
                 total_latency_ms=decision.total_latency_ms,

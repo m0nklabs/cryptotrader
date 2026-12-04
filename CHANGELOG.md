@@ -29,6 +29,14 @@
   and the failed roles.
 - Documented in `docs/AI_EVALUATIONS.md`; covered by
   `tests/test_ai_evaluation_context.py`.
+- Only **closed** candles are read: the candle write path persists whatever it
+  is handed, so the context query bounds on `close_time`. Selecting the forming
+  bar would either mark the series stale (its close time lies ahead) or, inside
+  the clock-skew tolerance, let an unfinished bar support an executable verdict.
+- The context snapshot is persisted together with the decision (embedded in
+  `reasoning`, because `ai_decisions` has no metadata column and adding one is a
+  migration), so an abstention can be audited afterwards instead of existing
+  only in the HTTP response.
 
 ## 2026-11-23
 ### Paper order fill contract, single-order GET and a working orders panel (issue #163)
