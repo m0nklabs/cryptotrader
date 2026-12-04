@@ -627,9 +627,7 @@ async def test_market_query_excludes_unclosed_candles() -> None:
     from api.routes import ai as ai_routes
 
     session = _FakeSession()
-    candles, as_of = await ai_routes._load_market_context(
-        session, exchange="bitfinex", symbol="BTCUSD", timeframe="1h"
-    )
+    candles, as_of = await ai_routes._load_market_context(session, exchange="bitfinex", symbol="BTCUSD", timeframe="1h")
 
     assert candles == []
     assert as_of is None
@@ -699,9 +697,7 @@ def test_evaluated_decision_persists_the_context_snapshot(client, mock_ai_router
 
 def test_legacy_path_persists_no_snapshot(client, mock_ai_router, crud_mocks) -> None:
     """With assembly disabled there is no snapshot, so none may be recorded."""
-    response = _post_evaluate(
-        client, mock_ai_router, {"symbol": "BTC/USD", "timeframe": "1h", "buildContext": False}
-    )
+    response = _post_evaluate(client, mock_ai_router, {"symbol": "BTC/USD", "timeframe": "1h", "buildContext": False})
 
     assert response.status_code == 200, response.text
     assert "Context snapshot:" not in crud_mocks.call_args.kwargs["reasoning"]
