@@ -15,7 +15,7 @@ coverage.xml
 *.cover
 
 # Node
-node_modules/
+node_modules
 
 # Frontend build artifacts
 frontend/dist/
