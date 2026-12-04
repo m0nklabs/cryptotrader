@@ -54,7 +54,9 @@ An input counts as provided only when it carries a value. A mapping whose
 entries are all `null` is missing evidence, not a limit: without that rule
 `riskLimits: {"max_order_notional": null}` would leave the snapshot
 `executableReady` with no risk limit behind it. `0` is a real limit (it
-blocks every order) and still counts.
+blocks every order) and still counts. A limit must also be a finite number:
+`"not configured"`, `NaN`, `Infinity` and booleans are configuration-shaped
+values that cannot gate an order, so they are treated as missing too.
 
 "The last 200 closed rows" is enforced in the query on `close_time`, not assumed
 from the write path: the candle store persists whatever it is handed, so the
@@ -69,10 +71,20 @@ excuse to guess: it is logged and the evaluation abstains.
 ## What gets persisted
 
 `ai_decisions` has no free-form metadata column and adding one would be a
-migration, so the snapshot is appended to the decision's `reasoning` as
-`Context snapshot: {json}` — after a `Context snapshot:` marker, serialized with
-sorted keys so it is both readable in an incident and machine-parseable. This
-happens on **both** persistence paths: an abstention and a completed evaluation.
+migration, so the payload is appended to the decision's `reasoning` after a
+`Context snapshot:` marker, serialized as JSON with sorted keys — readable in an
+incident, parseable by a script. This happens on **both** persistence paths: an
+abstention and a completed evaluation.
+
+The payload has two halves. `snapshot` is the provenance metadata (version,
+timestamps, ages, missing and stale inputs, `executableReady`). `evidence` is the
+data that was actually evaluated: the risk limits and the portfolio in full, and
+a summary of the candle window (`count`, first/last close time, last close).
+Metadata alone answers "how old and how complete", never "which cap" — and the
+limits arrive only in the request, so a cap that moved from 500 to 100000 is
+otherwise unrecoverable after the fact. The series is summarized rather than
+stored bar by bar: 200 bars would bloat the row without making the audit more
+precise.
 
 Without it an abstention row would say only "no market data", and the reasons
 that matter for an audit — which inputs were checked, how old they were, what

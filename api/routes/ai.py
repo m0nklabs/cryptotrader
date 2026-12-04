@@ -991,21 +991,51 @@ def _abstain_reasoning(context: EvaluationContext) -> str:
     return f"Abstained - no executable recommendation possible ({reasons})."
 
 
+def _context_audit_payload(context: EvaluationContext) -> dict[str, Any]:
+    """Provenance metadata plus the values that were actually evaluated.
+
+    ``to_dict()`` answers "how old, how complete" — it does not answer "which
+    cap". The risk limits arrive only in the request, so without the values a cap
+    that moved from 500 to 100000 would leave no trace anywhere an audit could
+    look. Small values are recorded in full; the candle series is summarized,
+    because 200 bars would bloat the row without making the audit more precise.
+    """
+    candles = list(context.candles)
+    series: dict[str, Any] = {"count": len(candles)}
+    if candles:
+        first, last = candles[0], candles[-1]
+        series.update(
+            {
+                "first_close_time": first.get("close_time"),
+                "last_close_time": last.get("close_time"),
+                "last_close": last.get("close"),
+            }
+        )
+    return {
+        "snapshot": context.to_dict(),
+        "evidence": {
+            "risk_limits": dict(context.risk_limits),
+            "portfolio": dict(context.portfolio),
+            "candles": series,
+        },
+    }
+
+
 def _with_context_audit(reasoning: str, context: EvaluationContext | None) -> str:
-    """Append the context snapshot to the reasoning string that gets persisted.
+    """Append the audit payload to the reasoning string that gets persisted.
 
     ``ai_decisions`` has no free-form metadata column and adding one is a schema
     migration, so without this the snapshot that justified (or blocked) a
     decision would exist only in the HTTP response: an abstention would leave a
-    row saying "no market data" with no record of which inputs were checked,
-    how old they were or what was missing. Embedding the serialized snapshot
-    keeps a later audit able to reconstruct what the decision was built from
-    using a column that already exists.
+    row saying "no market data" with no record of which inputs were checked, how
+    old they were, what was missing or which limit was in force. Embedding the
+    payload keeps a later audit able to reconstruct the decision from a column
+    that already exists.
     """
     if context is None:
         return reasoning
-    snapshot = json.dumps(context.to_dict(), sort_keys=True)
-    return f"{reasoning}\n\nContext snapshot: {snapshot}"
+    payload = json.dumps(_context_audit_payload(context), sort_keys=True, default=str)
+    return f"{reasoning}\n\nContext snapshot: {payload}"
 
 
 async def _abstain_without_evaluation(

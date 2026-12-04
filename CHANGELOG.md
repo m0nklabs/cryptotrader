@@ -41,6 +41,12 @@
   `reasoning`, because `ai_decisions` has no metadata column and adding one is a
   migration), so an abstention can be audited afterwards instead of existing
   only in the HTTP response.
+- The persisted payload carries the values that were evaluated, not only the
+  provenance: the risk limits and portfolio in full and a candle-window
+  summary. Metadata alone could not say which cap supported a verdict.
+- A risk limit only counts as supplied when it is a finite number; `"not
+  configured"`, `NaN`, `Infinity` and booleans are treated as missing, so they
+  cannot make a consensus executable.
 
 ## 2026-11-23
 ### Paper order fill contract, single-order GET and a working orders panel (issue #163)

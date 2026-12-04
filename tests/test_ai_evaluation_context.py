@@ -663,7 +663,8 @@ def test_abstention_persists_the_context_snapshot(client, mock_ai_router, crud_m
         response = _post_evaluate(client, mock_ai_router, {"symbol": "BTC/USD", "timeframe": "1h"})
 
     assert response.status_code == 200, response.text
-    snapshot = _logged_snapshot(crud_mocks)
+    payload = _logged_snapshot(crud_mocks)
+    snapshot = payload["snapshot"]
     assert snapshot["version"] == CONTEXT_VERSION
     assert snapshot["canRun"] is False
     assert "candles" in snapshot["missing"]
@@ -691,8 +692,7 @@ def test_evaluated_decision_persists_the_context_snapshot(client, mock_ai_router
         )
 
     assert response.status_code == 200, response.text
-    snapshot = _logged_snapshot(crud_mocks)
-    assert snapshot["executableReady"] is True
+    assert _logged_snapshot(crud_mocks)["snapshot"]["executableReady"] is True
 
 
 def test_legacy_path_persists_no_snapshot(client, mock_ai_router, crud_mocks) -> None:
@@ -757,3 +757,93 @@ def test_zero_limit_still_counts_as_evidence() -> None:
     )
 
     assert context.executable_ready is True
+
+
+def test_persisted_audit_records_the_evaluated_values(client, mock_ai_router, crud_mocks) -> None:
+    """Metadata alone cannot answer "which cap"; the values have to be recorded.
+
+    Risk limits arrive only in the request, so a cap that moved from 500 to
+    100000 would otherwise leave no trace an audit could find.
+    """
+    now = datetime.now(timezone.utc)
+    with (
+        patch(
+            "api.routes.ai._load_market_context",
+            new_callable=AsyncMock,
+            return_value=(_candles(close_time=now), now),
+        ),
+        patch(
+            "api.routes.ai._load_portfolio_context",
+            new_callable=AsyncMock,
+            return_value=({"total_value": 1000.0}, now),
+        ),
+    ):
+        response = _post_evaluate(
+            client,
+            mock_ai_router,
+            {"symbol": "BTC/USD", "timeframe": "1h", "riskLimits": {"max_order_notional": 500.0}},
+        )
+
+    assert response.status_code == 200, response.text
+    evidence = _logged_snapshot(crud_mocks)["evidence"]
+    assert evidence["risk_limits"] == {"max_order_notional": 500.0}
+    assert evidence["portfolio"]["total_value"] == 1000.0
+    # The series is summarized rather than stored bar by bar.
+    assert evidence["candles"]["count"] == 3
+    assert evidence["candles"]["last_close"] is not None
+    assert "first_close_time" in evidence["candles"]
+
+
+# ---------------------------------------------------------------------------
+# Only a usable number is a usable cap
+# ---------------------------------------------------------------------------
+
+
+def test_non_numeric_risk_limits_are_not_evidence() -> None:
+    """"not configured" is a string, not a cap: it must not enable a verdict."""
+    context = build_evaluation_context(
+        symbol="BTC/USD",
+        timeframe="1h",
+        now=_NOW,
+        candles=_candles(),
+        candles_as_of=_NOW,
+        portfolio={"total_value": 1000.0},
+        portfolio_as_of=_NOW,
+        risk_limits={"max_order_notional": "not configured"},
+    )
+
+    assert context.can_run is True
+    assert context.executable_ready is False
+    assert "risk_limits" in context.missing
+
+
+def test_non_finite_risk_limits_are_not_evidence() -> None:
+    """NaN and infinity are numbers by type and useless as caps."""
+    for value in (float("nan"), float("inf")):
+        context = build_evaluation_context(
+            symbol="BTC/USD",
+            timeframe="1h",
+            now=_NOW,
+            candles=_candles(),
+            candles_as_of=_NOW,
+            portfolio={"total_value": 1000.0},
+            portfolio_as_of=_NOW,
+            risk_limits={"max_order_notional": value},
+        )
+        assert context.executable_ready is False, value
+
+
+def test_boolean_risk_limits_are_not_evidence() -> None:
+    """``True`` is an ``int`` in Python but never a limit."""
+    context = build_evaluation_context(
+        symbol="BTC/USD",
+        timeframe="1h",
+        now=_NOW,
+        candles=_candles(),
+        candles_as_of=_NOW,
+        portfolio={"total_value": 1000.0},
+        portfolio_as_of=_NOW,
+        risk_limits={"max_order_notional": True},
+    )
+
+    assert context.executable_ready is False

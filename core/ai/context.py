@@ -31,6 +31,7 @@ without current, timestamped evidence.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Mapping, Sequence
@@ -251,6 +252,30 @@ def _has_payload(payload: Any) -> bool:
         return True
 
 
+def _is_usable_limit(value: Any) -> bool:
+    """Whether a risk-limit value is a usable number.
+
+    Limits are configuration, so they carry no timestamp - but "no timestamp" is
+    not the same as "no validation". ``{"max_order_notional": "not configured"}``
+    is a string that would otherwise satisfy the gate and let a consensus become
+    executable with an arbitrary cap behind it. Booleans are excluded on purpose:
+    ``True`` is an ``int`` in Python but never a limit. ``0`` stays usable, since
+    a zero cap really does block every order.
+    """
+    if isinstance(value, bool) or value is None:
+        return False
+    if isinstance(value, (int, float)):
+        return math.isfinite(float(value))
+    return False
+
+
+def _usable_risk_limits(risk_limits: Any) -> dict[str, Any]:
+    """The subset of the supplied limits that can actually gate execution."""
+    if not isinstance(risk_limits, Mapping):
+        return {}
+    return {key: value for key, value in risk_limits.items() if _is_usable_limit(value)}
+
+
 def build_evaluation_context(
     *,
     symbol: str,
@@ -312,7 +337,7 @@ def build_evaluation_context(
         ),
         _make_input(
             name="risk_limits",
-            payload=risk_limits,
+            payload=_usable_risk_limits(risk_limits),
             as_of=risk_limits_as_of,
             now=now,
             max_age_seconds=max_age_seconds,
