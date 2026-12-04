@@ -800,7 +800,7 @@ def test_persisted_audit_records_the_evaluated_values(client, mock_ai_router, cr
 
 
 def test_non_numeric_risk_limits_are_not_evidence() -> None:
-    """"not configured" is a string, not a cap: it must not enable a verdict."""
+    """ "not configured" is a string, not a cap: it must not enable a verdict."""
     context = build_evaluation_context(
         symbol="BTC/USD",
         timeframe="1h",
