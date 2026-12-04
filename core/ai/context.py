@@ -307,11 +307,7 @@ def _usable_risk_limits(risk_limits: Any) -> dict[str, Any]:
     """The subset of the supplied limits that can actually gate execution."""
     if not isinstance(risk_limits, Mapping):
         return {}
-    return {
-        key: value
-        for key, value in risk_limits.items()
-        if key in RISK_LIMIT_KEYS and _is_usable_limit(value)
-    }
+    return {key: value for key, value in risk_limits.items() if key in RISK_LIMIT_KEYS and _is_usable_limit(value)}
 
 
 def build_evaluation_context(
