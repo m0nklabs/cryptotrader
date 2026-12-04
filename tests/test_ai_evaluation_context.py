@@ -701,3 +701,59 @@ def test_legacy_path_persists_no_snapshot(client, mock_ai_router, crud_mocks) ->
 
     assert response.status_code == 200, response.text
     assert "Context snapshot:" not in crud_mocks.call_args.kwargs["reasoning"]
+
+
+# ---------------------------------------------------------------------------
+# An absent value is not evidence
+# ---------------------------------------------------------------------------
+
+
+def test_risk_limits_containing_only_nulls_are_missing() -> None:
+    """A limit that is None carries no limit, so it cannot enable a verdict."""
+    context = build_evaluation_context(
+        symbol="BTC/USD",
+        timeframe="1h",
+        now=_NOW,
+        candles=_candles(),
+        candles_as_of=_NOW,
+        portfolio={"total_value": 1000.0},
+        portfolio_as_of=_NOW,
+        risk_limits={"max_order_notional": None},
+    )
+
+    assert context.can_run is True
+    assert context.executable_ready is False
+    assert "risk_limits" in context.missing
+
+
+def test_portfolio_containing_only_nulls_is_missing() -> None:
+    """The same rule applies to the portfolio snapshot."""
+    context = build_evaluation_context(
+        symbol="BTC/USD",
+        timeframe="1h",
+        now=_NOW,
+        candles=_candles(),
+        candles_as_of=_NOW,
+        portfolio={"total_value": None, "cash_balance": None},
+        portfolio_as_of=_NOW,
+        risk_limits={"max_order_notional": 500.0},
+    )
+
+    assert context.executable_ready is False
+    assert "portfolio" in context.missing
+
+
+def test_zero_limit_still_counts_as_evidence() -> None:
+    """Zero is a real limit (it blocks every order); only an absent value is missing."""
+    context = build_evaluation_context(
+        symbol="BTC/USD",
+        timeframe="1h",
+        now=_NOW,
+        candles=_candles(),
+        candles_as_of=_NOW,
+        portfolio={"total_value": 1000.0},
+        portfolio_as_of=_NOW,
+        risk_limits={"max_order_notional": 0.0},
+    )
+
+    assert context.executable_ready is True

@@ -46,12 +46,38 @@ the provenance the snapshot promises.
 
 | Input | Source | Timestamp |
 |---|---|---|
-| `candles` | `candles` table, last 200 rows for `(exchange, symbol, timeframe)`, oldest first | `close_time` of the last candle |
+| `candles` | `candles` table, last 200 **closed** rows for `(exchange, symbol, timeframe)`, oldest first | `close_time` of the last candle |
 | `portfolio` | newest `portfolio_snapshots` row for the exchange | `snapshot_time` |
 | `risk_limits` | the request body (configuration) | none, by design |
 
+An input counts as provided only when it carries a value. A mapping whose
+entries are all `null` is missing evidence, not a limit: without that rule
+`riskLimits: {"max_order_notional": null}` would leave the snapshot
+`executableReady` with no risk limit behind it. `0` is a real limit (it
+blocks every order) and still counts.
+
+"The last 200 closed rows" is enforced in the query on `close_time`, not assumed
+from the write path: the candle store persists whatever it is handed, so the
+still-forming bar can be present. It is not evidence yet, and selecting it would
+either mark the whole series stale (its close time lies ahead) or — inside the
+60 s clock-skew tolerance — let an unfinished bar support an executable verdict.
+The bound is applied before the `LIMIT`, so a caller still gets a full window.
+
 A read failure in either table is treated as missing evidence, never as an
 excuse to guess: it is logged and the evaluation abstains.
+
+## What gets persisted
+
+`ai_decisions` has no free-form metadata column and adding one would be a
+migration, so the snapshot is appended to the decision's `reasoning` as
+`Context snapshot: {json}` — after a `Context snapshot:` marker, serialized with
+sorted keys so it is both readable in an incident and machine-parseable. This
+happens on **both** persistence paths: an abstention and a completed evaluation.
+
+Without it an abstention row would say only "no market data", and the reasons
+that matter for an audit — which inputs were checked, how old they were, what
+was missing — would exist only for as long as the HTTP response was kept. With
+`buildContext: false` there is no snapshot, so nothing is recorded.
 
 ## Response additions
 

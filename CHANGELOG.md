@@ -27,6 +27,10 @@
   unrecorded client input would contradict the provenance the snapshot claims.
 - The AI evaluation panel shows the abstention reasons, the provenance strip
   and the failed roles.
+- An input is only "provided" if it carries a value: a mapping whose entries
+  are all `null` (`riskLimits: {"max_order_notional": null}`) counts as
+  missing evidence, so it cannot make a consensus executable. Zero is a
+  real limit and still counts.
 - Documented in `docs/AI_EVALUATIONS.md`; covered by
   `tests/test_ai_evaluation_context.py`.
 - Only **closed** candles are read: the candle write path persists whatever it

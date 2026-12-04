@@ -231,11 +231,20 @@ def _make_input(
 
 
 def _has_payload(payload: Any) -> bool:
-    """Whether a payload carries anything at all."""
+    """Whether a payload carries anything at all.
+
+    Length alone is not evidence. ``{"max_order_notional": None}`` is a mapping
+    of length one that carries no limit at all, so counting it as provided would
+    let a consensus become executable with no risk limit behind it — exactly the
+    fail-open the context is here to prevent. Mappings are therefore checked by
+    their values, recursively.
+    """
     if payload is None:
         return False
     if isinstance(payload, (str, bytes)):
         return bool(payload.strip())
+    if isinstance(payload, Mapping):
+        return any(_has_payload(value) for value in payload.values())
     try:
         return len(payload) > 0
     except TypeError:  # pragma: no cover - defensive, scalars carry no evidence
