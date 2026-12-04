@@ -265,7 +265,13 @@ def _is_usable_limit(value: Any) -> bool:
     if isinstance(value, bool) or value is None:
         return False
     if isinstance(value, (int, float)):
-        return math.isfinite(float(value))
+        try:
+            return math.isfinite(float(value))
+        except (OverflowError, ValueError):
+            # A JSON integer may be arbitrarily long, and ``float()`` refuses the
+            # huge ones. An unusable cap is missing evidence, never a server
+            # error - it must abstain, not turn the request into a 500.
+            return False
     return False
 
 

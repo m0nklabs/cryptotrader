@@ -847,3 +847,37 @@ def test_boolean_risk_limits_are_not_evidence() -> None:
     )
 
     assert context.executable_ready is False
+
+
+def test_huge_integer_limit_abstains_instead_of_erroring(client, mock_ai_router, crud_mocks) -> None:
+    """A JSON integer can be arbitrarily long; the API must abstain, not 500.
+
+    ``float()`` raises ``OverflowError`` on a 401-digit integer, and that used to
+    escape context assembly as an HTTP 500 instead of classifying the unusable
+    cap as missing evidence.
+    """
+    now = datetime.now(timezone.utc)
+    with (
+        patch(
+            "api.routes.ai._load_market_context",
+            new_callable=AsyncMock,
+            return_value=(_candles(close_time=now), now),
+        ),
+        patch(
+            "api.routes.ai._load_portfolio_context",
+            new_callable=AsyncMock,
+            return_value=({"total_value": 1000.0}, now),
+        ),
+    ):
+        response = _post_evaluate(
+            client,
+            mock_ai_router,
+            {"symbol": "BTC/USD", "timeframe": "1h", "riskLimits": {"max_order_notional": 10 ** 400}},
+        )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["finalAction"] == "NEUTRAL"
+    assert body["abstained"] is True
+    assert any("risk_limits" in reason for reason in body["abstainReasons"])
+    mock_ai_router.evaluate_opportunity.assert_called_once()
