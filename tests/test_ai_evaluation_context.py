@@ -872,7 +872,7 @@ def test_huge_integer_limit_abstains_instead_of_erroring(client, mock_ai_router,
         response = _post_evaluate(
             client,
             mock_ai_router,
-            {"symbol": "BTC/USD", "timeframe": "1h", "riskLimits": {"max_order_notional": 10 ** 400}},
+            {"symbol": "BTC/USD", "timeframe": "1h", "riskLimits": {"max_order_notional": 10**400}},
         )
 
     assert response.status_code == 200, response.text
