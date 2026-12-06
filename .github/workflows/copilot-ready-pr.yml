@@ -29,7 +29,7 @@ jobs:
       startsWith(github.event.workflow_run.head_branch, 'copilot/')
     steps:
       - name: Run header
-        uses: m0nklabs/cryptotrader/.github/actions/run-header@6049361672706c7d7abaab186fc48eca559950e5
+        uses: m0nklabs/cryptotrader/.github/actions/run-header@master
         with:
           title: "Mark Copilot PRs Ready"
 
