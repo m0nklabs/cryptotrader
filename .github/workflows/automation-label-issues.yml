@@ -12,7 +12,7 @@ jobs:
 
     steps:
       - name: Run header
-        uses: m0nklabs/cryptotrader/.github/actions/run-header@master
+        uses: m0nklabs/cryptotrader/.github/actions/run-header@6049361672706c7d7abaab186fc48eca559950e5
         with:
           title: "Automation / Label Issues"
 
