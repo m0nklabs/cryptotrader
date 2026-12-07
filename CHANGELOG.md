@@ -1,5 +1,98 @@
 # Changelog
 
+## 2026-11-27
+### Dashboard view error boundaries (issue #170)
+- Each dashboard view now renders inside its own `ErrorBoundary`
+  (`frontend/src/App.tsx`), keyed on the active view id: a render error in one
+  view degrades to an inline "This view failed to render" panel with a
+  "Retry this view" button instead of blanking the whole dashboard. Switching
+  views remounts the boundary and clears the latched error.
+- New `frontend/src/components/ViewErrorFallback.tsx` renders that panel from
+  the FLIP CSS tokens, so it follows light/dark mode without hardcoded colours.
+- New last-resort boundary in `frontend/src/main.tsx` around the app shell:
+  if the shell itself throws, the operator gets a full-page "The dashboard
+  failed to start" panel with the error message plus "Try again" and
+  "Reload page".
+- Tests: `frontend/src/__tests__/ErrorBoundary.test.tsx` covers fallback
+  rendering, recovery after retry, and the view-key reset. Per-view
+  `StatefulPanel`/`ViewWrapper` adoption remains item 2 of the epic.
+- Docs: `docs/FRONTEND.md` gains an "Observability: view error boundaries"
+  section.
+
+## 2026-11-24
+### AI evaluations: server-side context and fail-closed abstention (issue #432)
+- `POST /api/ai/evaluate` now assembles the evaluation context itself instead
+  of trusting the client: the last 200 closed candles for the symbol from the
+  candle store, the newest portfolio snapshot for the exchange, and the risk
+  limits from the request. The dashboard previously sent only a symbol and a
+  timeframe, so role output could look actionable without any market
+  structure, holdings, exposure or risk limits.
+- Nothing evaluated without evidence: an absent, stale or undated candle
+  series means no role is queried, no provider cost is incurred and the answer
+  is `NEUTRAL` with `abstained: true` and the reasons. A usable series with a
+  missing or stale portfolio/risk limits still queries the roles but clamps
+  the consensus to `NEUTRAL`. `BUY`/`SELL` now always carries timestamped
+  evidence.
+- The response gains `context` (version, per-input timestamps, ages, missing
+  and stale inputs, `executableReady`), `abstained`, `abstainReasons` and
+  `roleFailures`, so a decision can be audited after the fact. The snapshot
+  uses the same camelCase keys as the rest of the JSON contract.
+- New request fields `exchange`, `buildContext` (default `true`) and
+  `maxContextAgeS` (default `3600`, server-capped at 7 days so a caller
+  cannot widen the window until old data counts as fresh); `buildContext:
+  false` restores the pass-through contract and reports `context: null`.
+- Client-supplied `indicators` are ignored when the server assembles the
+  context: there is no authoritative indicator source to replace them, and an
+  unrecorded client input would contradict the provenance the snapshot claims.
+- The AI evaluation panel shows the abstention reasons, the provenance strip
+  and the failed roles.
+- An input is only "provided" if it carries a value: a mapping whose entries
+  are all `null` (`riskLimits: {"max_order_notional": null}`) counts as
+  missing evidence, so it cannot make a consensus executable. Zero is a
+  real limit and still counts.
+- Documented in `docs/AI_EVALUATIONS.md`; covered by
+  `tests/test_ai_evaluation_context.py`.
+- Only **closed** candles are read: the candle write path persists whatever it
+  is handed, so the context query bounds on `close_time`. Selecting the forming
+  bar would either mark the series stale (its close time lies ahead) or, inside
+  the clock-skew tolerance, let an unfinished bar support an executable verdict.
+- The context snapshot is persisted together with the decision (embedded in
+  `reasoning`, because `ai_decisions` has no metadata column and adding one is a
+  migration), so an abstention can be audited afterwards instead of existing
+  only in the HTTP response.
+- The persisted payload carries the values that were evaluated, not only the
+  provenance: the risk limits and portfolio in full and a candle-window
+  summary. Metadata alone could not say which cap supported a verdict.
+- A risk limit only counts as supplied when it is a finite number; `"not
+  configured"`, `NaN`, `Infinity` and booleans are treated as missing, so they
+  cannot make a consensus executable.
+- It also has to be one of the cap names the risk layer reads, so a stray
+  numeric key cannot stand in for a limit.
+
+## 2026-11-23
+### Paper order fill contract, single-order GET and a working orders panel (issue #163)
+- `GET /orders`, `GET /orders/{order_id}` (new) and the `POST /orders`
+  response now share one row contract: `mode` (`paper`), `requested_qty`,
+  `filled_qty`, `remaining_qty`, `fill_ratio`, `avg_fill_price`, `fees`,
+  `slippage_bps`, `created_at` and `filled_at`. The old `qty` / `fill_price`
+  aliases are gone; every caller was updated in the same change.
+- Two values are normalized by the API so a row cannot contradict itself: a
+  resting limit order no longer reports its requested quantity as filled, and
+  a `MISSED` order reports `avg_fill_price: null` instead of a price for a
+  fill that never happened.
+- The `status` filter accepts every executor state (`PENDING`, `FILLED`,
+  `CANCELLED`, `PARTIAL`, `MISSED`); `PARTIAL` and `MISSED` orders were
+  previously unfilterable.
+- New `GET /orders/{order_id}` returns one order and answers an unknown id with
+  the structured `{"error": "not_found", "message": ...}` 404 shape.
+- Frontend: `listOrders()` reads `${API_BASE}/orders` with optional `symbol`
+  and `status` parameters, so the orders panel finally shows placed orders.
+  The dead `WALLETS_SERVICE_ENABLED` / `localhost:8101` stub is removed, and
+  `OrdersTable` renders provenance, the fill fields and distinct colours for
+  `PARTIAL` (`--info`) and `MISSED` (`--danger`).
+- Documented in `docs/ORDER_STATUS_CONTRACT.md`; covered by
+  `tests/test_api_paper_trading.py` (`TestOrderFillContract`).
+
 ## 2026-11-20
 ### Bitfinex symbol translation for colon-separated markets (issue #469)
 - `core/market_data/bitfinex_symbols.py` translates internal symbols to the
