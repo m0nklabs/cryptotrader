@@ -58,3 +58,6 @@ fee_proof_report.json
 
 # Fee evidence data is checked in (proof gate needs it in CI)
 !research/trading-platform/data/latest_fees.json
+
+# A bare pattern also matches a committed symlink; 'node_modules/' only matches directories.
+node_modules
