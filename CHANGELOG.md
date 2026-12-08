@@ -19,6 +19,24 @@
 - Docs: `docs/FRONTEND.md` gains an "Observability: view error boundaries"
   section.
 
+## 2026-11-26
+### Rejected Bitfinex subscriptions are no longer silent (issue #473)
+- `api/websocket/bitfinex.py` discarded every `{"event": "error", ...}` frame, so a symbol the
+  exchange refuses to stream produced no log line, no status change and no price — a
+  misconfigured market looked exactly like a healthy, quiet subscription. Bitfinex rejects the
+  concatenated identifiers used by three markets (`tAVAXUSD`, `tDOGEUSD`, `tLINKUSD`) with
+  `code=10300, msg=symbol: invalid`, which is what made this invisible rather than loud.
+- The rejection is now logged at `ERROR` level with the exchange's code and message plus the set
+  of requested symbols — the frame carries no symbol and replies cannot be paired to sends
+  without racing live frames, so that set is the only honest correlation. The connection also
+  publishes `status: "error"` on `/ws/prices`, a state the dashboard already renders but that no
+  server path ever emitted before.
+- Regression test `test_bitfinex_rejected_subscription_is_surfaced` drives the real message loop
+  and asserts both the log record and the status event.
+- Not covered here: the symbol *translation* part of #473 needs
+  `core.market_data.bitfinex_symbols.normalize_bitfinex_symbol`, which ships with #472 and does
+  not exist on `master` yet.
+
 ## 2026-11-24
 ### AI evaluations: server-side context and fail-closed abstention (issue #432)
 - `POST /api/ai/evaluate` now assembles the evaluation context itself instead
@@ -125,6 +143,24 @@
 - `bitfinex_backfill` and `bitfinex_gap_repair` now share that translation
   instead of carrying a copy each; regression tests cover all 23 configured
   symbols plus colon, prefixed and legacy forms.
+
+## 2026-11-10
+### CI coverage reporting (issue #470)
+- `codecov.yml` at the repo root makes `codecov/patch` and `codecov/project` informational and
+  ignores `docs/`, `tests/`, `scripts/`, `frontend/` and Markdown, so a diff that contains no
+  coverable lines (documentation-only, frontend-only) no longer reports a red check.
+- The upload step in `.github/workflows/ci.yml` pins `codecov/codecov-action` to a commit SHA
+  (v7.1.1, `303a32d7`) instead of the mutable `v7` tag, so the uploader cannot change under CI
+  unannounced. That SHA is the one `v7` already resolved to, so the pin is reproducibility only.
+- The unit-test job measures `db`, `cex` and `strategies` in addition to `core` and `api` — the
+  packages the test suite actually imports.
+- The `frontend` job stays a separate job. Its steps were folded into the backend job by a bad
+  edit during this work and restored; a frontend regression must not depend on the backend
+  having passed first.
+- Resolved blocker: the repository was deactivated in Codecov ("This repository has been
+  deactivated" on `app.codecov.io/github/m0nklabs/cryptotrader`), so uploads were accepted but
+  no status was posted. It is active again — `codecov/patch` reported from the `codecov` app on
+  the head of PR #472 (2026-11-20), so the upload now surfaces as a real check.
 
 ## 2026-09-07
 ### On-demand model hosting with idle-unload (forecasting lane)
