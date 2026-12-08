@@ -1,5 +1,151 @@
 # Changelog
 
+## 2026-11-27
+### Dashboard view error boundaries (issue #170)
+- Each dashboard view now renders inside its own `ErrorBoundary`
+  (`frontend/src/App.tsx`), keyed on the active view id: a render error in one
+  view degrades to an inline "This view failed to render" panel with a
+  "Retry this view" button instead of blanking the whole dashboard. Switching
+  views remounts the boundary and clears the latched error.
+- New `frontend/src/components/ViewErrorFallback.tsx` renders that panel from
+  the FLIP CSS tokens, so it follows light/dark mode without hardcoded colours.
+- New last-resort boundary in `frontend/src/main.tsx` around the app shell:
+  if the shell itself throws, the operator gets a full-page "The dashboard
+  failed to start" panel with the error message plus "Try again" and
+  "Reload page".
+- Tests: `frontend/src/__tests__/ErrorBoundary.test.tsx` covers fallback
+  rendering, recovery after retry, and the view-key reset. Per-view
+  `StatefulPanel`/`ViewWrapper` adoption remains item 2 of the epic.
+- Docs: `docs/FRONTEND.md` gains an "Observability: view error boundaries"
+  section.
+
+## 2026-11-26
+### Rejected Bitfinex subscriptions are no longer silent (issue #473)
+- `api/websocket/bitfinex.py` discarded every `{"event": "error", ...}` frame, so a symbol the
+  exchange refuses to stream produced no log line, no status change and no price — a
+  misconfigured market looked exactly like a healthy, quiet subscription. Bitfinex rejects the
+  concatenated identifiers used by three markets (`tAVAXUSD`, `tDOGEUSD`, `tLINKUSD`) with
+  `code=10300, msg=symbol: invalid`, which is what made this invisible rather than loud.
+- The rejection is now logged at `ERROR` level with the exchange's code and message plus the set
+  of requested symbols — the frame carries no symbol and replies cannot be paired to sends
+  without racing live frames, so that set is the only honest correlation. The connection also
+  publishes `status: "error"` on `/ws/prices`, a state the dashboard already renders but that no
+  server path ever emitted before.
+- Regression test `test_bitfinex_rejected_subscription_is_surfaced` drives the real message loop
+  and asserts both the log record and the status event.
+- Not covered here: the symbol *translation* part of #473 needs
+  `core.market_data.bitfinex_symbols.normalize_bitfinex_symbol`, which ships with #472 and does
+  not exist on `master` yet.
+
+## 2026-11-24
+### AI evaluations: server-side context and fail-closed abstention (issue #432)
+- `POST /api/ai/evaluate` now assembles the evaluation context itself instead
+  of trusting the client: the last 200 closed candles for the symbol from the
+  candle store, the newest portfolio snapshot for the exchange, and the risk
+  limits from the request. The dashboard previously sent only a symbol and a
+  timeframe, so role output could look actionable without any market
+  structure, holdings, exposure or risk limits.
+- Nothing evaluated without evidence: an absent, stale or undated candle
+  series means no role is queried, no provider cost is incurred and the answer
+  is `NEUTRAL` with `abstained: true` and the reasons. A usable series with a
+  missing or stale portfolio/risk limits still queries the roles but clamps
+  the consensus to `NEUTRAL`. `BUY`/`SELL` now always carries timestamped
+  evidence.
+- The response gains `context` (version, per-input timestamps, ages, missing
+  and stale inputs, `executableReady`), `abstained`, `abstainReasons` and
+  `roleFailures`, so a decision can be audited after the fact. The snapshot
+  uses the same camelCase keys as the rest of the JSON contract.
+- New request fields `exchange`, `buildContext` (default `true`) and
+  `maxContextAgeS` (default `3600`, server-capped at 7 days so a caller
+  cannot widen the window until old data counts as fresh); `buildContext:
+  false` restores the pass-through contract and reports `context: null`.
+- Client-supplied `indicators` are ignored when the server assembles the
+  context: there is no authoritative indicator source to replace them, and an
+  unrecorded client input would contradict the provenance the snapshot claims.
+- The AI evaluation panel shows the abstention reasons, the provenance strip
+  and the failed roles.
+- An input is only "provided" if it carries a value: a mapping whose entries
+  are all `null` (`riskLimits: {"max_order_notional": null}`) counts as
+  missing evidence, so it cannot make a consensus executable. Zero is a
+  real limit and still counts.
+- Documented in `docs/AI_EVALUATIONS.md`; covered by
+  `tests/test_ai_evaluation_context.py`.
+- Only **closed** candles are read: the candle write path persists whatever it
+  is handed, so the context query bounds on `close_time`. Selecting the forming
+  bar would either mark the series stale (its close time lies ahead) or, inside
+  the clock-skew tolerance, let an unfinished bar support an executable verdict.
+- The context snapshot is persisted together with the decision (embedded in
+  `reasoning`, because `ai_decisions` has no metadata column and adding one is a
+  migration), so an abstention can be audited afterwards instead of existing
+  only in the HTTP response.
+- The persisted payload carries the values that were evaluated, not only the
+  provenance: the risk limits and portfolio in full and a candle-window
+  summary. Metadata alone could not say which cap supported a verdict.
+- A risk limit only counts as supplied when it is a finite number; `"not
+  configured"`, `NaN`, `Infinity` and booleans are treated as missing, so they
+  cannot make a consensus executable.
+- It also has to be one of the cap names the risk layer reads, so a stray
+  numeric key cannot stand in for a limit.
+
+## 2026-11-23
+### Paper order fill contract, single-order GET and a working orders panel (issue #163)
+- `GET /orders`, `GET /orders/{order_id}` (new) and the `POST /orders`
+  response now share one row contract: `mode` (`paper`), `requested_qty`,
+  `filled_qty`, `remaining_qty`, `fill_ratio`, `avg_fill_price`, `fees`,
+  `slippage_bps`, `created_at` and `filled_at`. The old `qty` / `fill_price`
+  aliases are gone; every caller was updated in the same change.
+- Two values are normalized by the API so a row cannot contradict itself: a
+  resting limit order no longer reports its requested quantity as filled, and
+  a `MISSED` order reports `avg_fill_price: null` instead of a price for a
+  fill that never happened.
+- The `status` filter accepts every executor state (`PENDING`, `FILLED`,
+  `CANCELLED`, `PARTIAL`, `MISSED`); `PARTIAL` and `MISSED` orders were
+  previously unfilterable.
+- New `GET /orders/{order_id}` returns one order and answers an unknown id with
+  the structured `{"error": "not_found", "message": ...}` 404 shape.
+- Frontend: `listOrders()` reads `${API_BASE}/orders` with optional `symbol`
+  and `status` parameters, so the orders panel finally shows placed orders.
+  The dead `WALLETS_SERVICE_ENABLED` / `localhost:8101` stub is removed, and
+  `OrdersTable` renders provenance, the fill fields and distinct colours for
+  `PARTIAL` (`--info`) and `MISSED` (`--danger`).
+- Documented in `docs/ORDER_STATUS_CONTRACT.md`; covered by
+  `tests/test_api_paper_trading.py` (`TestOrderFillContract`).
+
+## 2026-11-22
+### Backtest equity is marked to market (issue #431)
+- `BacktestEngine` now revalues the open position on every candle instead of
+  carrying flat cash equity until a trade closes: total return, final equity,
+  max drawdown, volatility and Sharpe are computed from marked equity, so an
+  intra-trade excursion or a still-open position is no longer invisible.
+- `BacktestResult` gains `realized_pnl`, `unrealized_pnl`, `open_position`
+  (side/size/entry/mark/unrealized) and `end_of_run_policy`;
+  `total_pnl == realized_pnl + unrealized_pnl` for every run.
+- New `end_of_run_policy` (`mark_to_market` default, or `force_close`, which
+  liquidates at the last close and appends the liquidation to `trades`); an
+  unknown value is rejected with `ValueError`.
+- Walk-forward folds inherit the marked basis: a position carried out of the
+  warmup still marks only its in-window move, and `oos_decay`
+  (`test_return / train_return`) is asserted as the sign-carrying ratio it is
+  rather than as a non-negative value. Documented in `docs/BACKTESTING.md`.
+
+## 2026-11-10
+### CI coverage reporting (issue #470)
+- `codecov.yml` at the repo root makes `codecov/patch` and `codecov/project` informational and
+  ignores `docs/`, `tests/`, `scripts/`, `frontend/` and Markdown, so a diff that contains no
+  coverable lines (documentation-only, frontend-only) no longer reports a red check.
+- The upload step in `.github/workflows/ci.yml` pins `codecov/codecov-action` to a commit SHA
+  (v7.1.1, `303a32d7`) instead of the mutable `v7` tag, so the uploader cannot change under CI
+  unannounced. That SHA is the one `v7` already resolved to, so the pin is reproducibility only.
+- The unit-test job measures `db`, `cex` and `strategies` in addition to `core` and `api` — the
+  packages the test suite actually imports.
+- The `frontend` job stays a separate job. Its steps were folded into the backend job by a bad
+  edit during this work and restored; a frontend regression must not depend on the backend
+  having passed first.
+- Resolved blocker: the repository was deactivated in Codecov ("This repository has been
+  deactivated" on `app.codecov.io/github/m0nklabs/cryptotrader`), so uploads were accepted but
+  no status was posted. It is active again — `codecov/patch` reported from the `codecov` app on
+  the head of PR #472 (2026-11-20), so the upload now surfaces as a real check.
+
 ## 2026-09-07
 ### On-demand model hosting with idle-unload (forecasting lane)
 - The always-on API process no longer has to keep the TimesFM model resident:
