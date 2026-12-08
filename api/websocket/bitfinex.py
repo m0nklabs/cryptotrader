@@ -37,7 +37,16 @@ class BitfinexWebSocketClient:
         # endpoint and on this stream alike, so subscribing with the concatenated
         # shape makes the stream silently ingest nothing (issue #473). The database
         # identity is unchanged: only the symbol on the wire is rewritten.
-        api_symbols = {normalize_bitfinex_symbol(symbol): symbol for symbol in symbols}
+        #
+        # A caller may pass an already-prefixed value (``tBTCUSD``); the published
+        # identity drops that prefix so it stays the internal one, which is what this
+        # client did before it learned about colon markets.
+        api_symbols = {
+            normalize_bitfinex_symbol(symbol): (
+                symbol[1:] if symbol.startswith("t") else symbol
+            )
+            for symbol in symbols
+        }
 
         backoff = 1.0
         while not stop_event.is_set():
