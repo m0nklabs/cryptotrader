@@ -42,10 +42,7 @@ class BitfinexWebSocketClient:
         # identity drops that prefix so it stays the internal one, which is what this
         # client did before it learned about colon markets.
         api_symbols = {
-            normalize_bitfinex_symbol(symbol): (
-                symbol[1:] if symbol.startswith("t") else symbol
-            )
-            for symbol in symbols
+            normalize_bitfinex_symbol(symbol): (symbol[1:] if symbol.startswith("t") else symbol) for symbol in symbols
         }
 
         backoff = 1.0
@@ -88,11 +85,7 @@ class BitfinexWebSocketClient:
                                             "symbol %s; publishing its trailing form",
                                             api_symbol,
                                         )
-                                        internal = (
-                                            api_symbol[1:]
-                                            if api_symbol.startswith("t")
-                                            else api_symbol
-                                        )
+                                        internal = api_symbol[1:] if api_symbol.startswith("t") else api_symbol
                                     channel_map[chan_id] = internal
                             elif event == "error":
                                 # Bitfinex answers a rejected subscription with
