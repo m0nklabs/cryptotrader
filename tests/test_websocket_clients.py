@@ -159,6 +159,46 @@ async def test_bitfinex_stream_prices_parses_message() -> None:
         )
 
     assert updates[0]["symbol"] == "BTCUSD"
+    assert json.loads(socket.sent[0])["symbol"] == "tBTCUSD"
+    assert "connected" in statuses
+    assert "disconnected" in statuses
+
+
+@pytest.mark.asyncio
+async def test_bitfinex_colon_market_subscribes_colon_and_publishes_internal_symbol() -> None:
+    """Some markets are colon-separated on the wire and concatenated internally (#473)."""
+    messages = [
+        json.dumps({"event": "subscribed", "chanId": 11, "symbol": "tAVAX:USD"}),
+        json.dumps([11, [0, 0, 0, 0, 0, 0, 21.5, 0, 0, 0]]),
+    ]
+    socket = _FakeBitfinexSocket(messages)
+    statuses: list[str] = []
+    updates: list[dict[str, object]] = []
+    stop_event = asyncio.Event()
+
+    async def on_status(status: str) -> None:
+        statuses.append(status)
+
+    async def on_price(update: dict[str, object]) -> None:
+        updates.append(update)
+        stop_event.set()
+
+    client = BitfinexWebSocketClient()
+    with patch("api.websocket.bitfinex.websockets.connect", return_value=socket):
+        await asyncio.wait_for(
+            client.stream_prices(
+                symbols={"AVAXUSD"},
+                on_price=on_price,
+                on_status=on_status,
+                stop_event=stop_event,
+            ),
+            timeout=1.0,
+        )
+
+    # On the wire the exchange only accepts the colon form for this market.
+    assert json.loads(socket.sent[0])["symbol"] == "tAVAX:USD"
+    # The published identity stays the internal, concatenated one.
+    assert updates[0]["symbol"] == "AVAXUSD"
     assert "connected" in statuses
     assert "disconnected" in statuses
 

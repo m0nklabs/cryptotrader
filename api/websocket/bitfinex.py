@@ -8,16 +8,12 @@ from typing import Awaitable, Callable
 
 import websockets
 
+from core.market_data.bitfinex_symbols import normalize_bitfinex_symbol
+
 logger = logging.getLogger(__name__)
 
 PriceCallback = Callable[[dict[str, object]], Awaitable[None]]
 StatusCallback = Callable[[str], Awaitable[None]]
-
-
-def _normalize_bitfinex_symbol(symbol: str) -> str:
-    if symbol.startswith("t"):
-        return symbol
-    return f"t{symbol}"
 
 
 class BitfinexWebSocketClient:
@@ -36,6 +32,13 @@ class BitfinexWebSocketClient:
         if not symbols:
             return
 
+        # Translate the internal (concatenated) symbols to the identifiers the API
+        # expects. Some markets only exist colon-separated, on the REST candles
+        # endpoint and on this stream alike, so subscribing with the concatenated
+        # shape makes the stream silently ingest nothing (issue #473). The database
+        # identity is unchanged: only the symbol on the wire is rewritten.
+        api_symbols = {normalize_bitfinex_symbol(symbol): symbol for symbol in symbols}
+
         backoff = 1.0
         while not stop_event.is_set():
             try:
@@ -45,13 +48,13 @@ class BitfinexWebSocketClient:
                     backoff = 1.0
 
                     channel_map: dict[int, str] = {}
-                    for symbol in sorted(symbols):
+                    for api_symbol in sorted(api_symbols):
                         await ws.send(
                             json.dumps(
                                 {
                                     "event": "subscribe",
                                     "channel": "ticker",
-                                    "symbol": _normalize_bitfinex_symbol(symbol),
+                                    "symbol": api_symbol,
                                 }
                             )
                         )
@@ -64,9 +67,24 @@ class BitfinexWebSocketClient:
                             event = data.get("event")
                             if event == "subscribed":
                                 chan_id = data.get("chanId")
-                                symbol = data.get("symbol")
-                                if isinstance(chan_id, int) and isinstance(symbol, str):
-                                    channel_map[chan_id] = symbol
+                                api_symbol = data.get("symbol")
+                                if isinstance(chan_id, int) and isinstance(api_symbol, str):
+                                    internal = api_symbols.get(api_symbol)
+                                    if internal is None:
+                                        # Not a symbol we asked for. Keep the previous
+                                        # behaviour rather than dropping the stream, but
+                                        # log it instead of publishing a foreign identity.
+                                        logger.warning(
+                                            "Bitfinex acknowledged an unexpected subscription "
+                                            "symbol %s; publishing its trailing form",
+                                            api_symbol,
+                                        )
+                                        internal = (
+                                            api_symbol[1:]
+                                            if api_symbol.startswith("t")
+                                            else api_symbol
+                                        )
+                                    channel_map[chan_id] = internal
                             elif event == "error":
                                 # Bitfinex answers a rejected subscription with
                                 # {"event": "error", "code": 10300, "msg": "symbol: invalid"},
@@ -92,10 +110,9 @@ class BitfinexWebSocketClient:
                                 continue
                             if not isinstance(payload, list) or len(payload) < 7:
                                 continue
-                            raw_symbol = channel_map.get(channel_id)
-                            if not raw_symbol:
+                            symbol = channel_map.get(channel_id)
+                            if not symbol:
                                 continue
-                            symbol = raw_symbol[1:] if raw_symbol.startswith("t") else raw_symbol
                             last_price = payload[6]
                             await on_price(
                                 {

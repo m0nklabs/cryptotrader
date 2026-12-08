@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-08
+### Realtime stream translates Bitfinex symbols per market (issue #473)
+- `api/websocket/bitfinex.py` no longer prefixes `t` blindly. It now reuses
+  `core.market_data.bitfinex_symbols.normalize_bitfinex_symbol`, so a subscription to
+  `AVAXUSD` goes out as `tAVAX:USD`, which is the only identifier Bitfinex accepts for
+  that market on the stream. The concatenated shape answers with an error event, which
+  PR #477 made visible but did not fix.
+- The published price messages keep the internal, concatenated identity (`AVAXUSD`),
+  taken from the requested set rather than by stripping the exchange prefix, so the
+  candle identity is unchanged and a colon market cannot leak `AVAX:USD` into the feed.
+- An acknowledgement for a symbol that was never requested is logged at `WARNING` and
+  still published in its trailing form, instead of being tracked silently as a foreign
+  symbol.
+- Covered by `tests/test_websocket_clients.py`; documented in `docs/WEBSOCKET.md`.
+
 ## 2026-11-27
 ### Dashboard view error boundaries (issue #170)
 - Each dashboard view now renders inside its own `ErrorBoundary`
