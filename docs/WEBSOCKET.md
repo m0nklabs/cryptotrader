@@ -41,6 +41,20 @@ Notes:
   `ERROR` level with its code and message, so a symbol that can never receive data is visible in
   the logs and in the dashboard instead of looking like a healthy, quiet subscription.
 
+### Symbol format
+
+Subscribe with the **internal** (database) symbol — concatenated, e.g. `BTCUSD`,
+`AVAXUSD`. The server translates it to the identifier the exchange expects before
+sending the subscription frame: most markets are concatenated (`tBTCUSD`), but some
+only exist colon-separated (`tAVAX:USD`, `tDOGE:USD`, `tLINK:USD`) on both the REST
+candles endpoint and the WebSocket stream. Sending the concatenated shape for those
+markets produces an empty stream, which is what made them impossible to ingest
+(issue #473).
+
+The translation lives in `core/market_data/bitfinex_symbols.py` and is shared with the
+backfill and gap-repair lanes. Price messages always carry the internal symbol
+(`AVAXUSD`), never the exchange's wire form, so the candle identity is unchanged.
+
 ## Architecture
 
 ### Components
