@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-09
+### Trade History panels use the shared state wrapper (issue #170, item 2)
+- `TradeHistory.tsx` now renders its two tables (executed trades and the order
+  audit log) inside `StatefulPanel` instead of re-implementing the loading and
+  empty branches inline. Loading, empty, backend-unavailable and error states now
+  have one implementation per panel.
+- The operator-visible difference: a failed fetch used to render "No trades found",
+  which is indistinguishable from a healthy account with no history. It now shows
+  the error, and an unreachable backend reports as unavailable rather than empty.
+- Covered by `frontend/src/__tests__/TradeHistory.test.tsx` (populated, empty and
+  failed-fetch states); `docs/FRONTEND.md` records the migration and the remaining
+  work. The other components still carry their own copies — one per change.
+
 ## 2026-12-08
 ### Realtime stream translates Bitfinex symbols per market (issue #473)
 - `api/websocket/bitfinex.py` no longer prefixes `t` blindly. It now reuses

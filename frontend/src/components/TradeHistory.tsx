@@ -5,6 +5,7 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { listTrades, getOrderAuditLog, Trade, OrderAuditLog } from '../api/tradeHistory';
+import { StatefulPanel } from './StatefulPanel';
 
 type ViewMode = 'trades' | 'audit';
 
@@ -12,14 +13,22 @@ export function TradeHistory() {
   const [viewMode, setViewMode] = useState<ViewMode>('trades');
   const [symbolFilter, setSymbolFilter] = useState('');
 
-  const { data: tradesData, isLoading: tradesLoading } = useQuery({
+  const {
+    data: tradesData,
+    isLoading: tradesLoading,
+    error: tradesError,
+  } = useQuery({
     queryKey: ['trades', symbolFilter],
     queryFn: () => listTrades({ symbol: symbolFilter || undefined, limit: 100 }),
     enabled: viewMode === 'trades',
     refetchInterval: 30000,
   });
 
-  const { data: auditData, isLoading: auditLoading } = useQuery({
+  const {
+    data: auditData,
+    isLoading: auditLoading,
+    error: auditError,
+  } = useQuery({
     queryKey: ['audit', symbolFilter],
     queryFn: () => getOrderAuditLog({ symbol: symbolFilter || undefined, limit: 100 }),
     enabled: viewMode === 'audit',
@@ -76,11 +85,12 @@ export function TradeHistory() {
       <div className="flex-1 overflow-y-auto">
         {viewMode === 'trades' && (
           <>
-            {tradesLoading ? (
-              <div className="p-8 text-center text-zinc-500">Loading trades...</div>
-            ) : trades.length === 0 ? (
-              <div className="p-8 text-center text-zinc-500">No trades found</div>
-            ) : (
+            <StatefulPanel
+              isLoading={tradesLoading}
+              data={tradesData ?? null}
+              error={tradesError ? (tradesError as Error).message : null}
+              emptyMessage="No trades found"
+            >
               <table className="w-full text-xs">
                 <thead className="bg-zinc-900 sticky top-0">
                   <tr>
@@ -126,17 +136,18 @@ export function TradeHistory() {
                   })}
                 </tbody>
               </table>
-            )}
+            </StatefulPanel>
           </>
         )}
 
         {viewMode === 'audit' && (
           <>
-            {auditLoading ? (
-              <div className="p-8 text-center text-zinc-500">Loading audit log...</div>
-            ) : auditLogs.length === 0 ? (
-              <div className="p-8 text-center text-zinc-500">No audit events found</div>
-            ) : (
+            <StatefulPanel
+              isLoading={auditLoading}
+              data={auditData ?? null}
+              error={auditError ? (auditError as Error).message : null}
+              emptyMessage="No audit events found"
+            >
               <table className="w-full text-xs">
                 <thead className="bg-zinc-900 sticky top-0">
                   <tr>
@@ -173,7 +184,7 @@ export function TradeHistory() {
                   ))}
                 </tbody>
               </table>
-            )}
+            </StatefulPanel>
           </>
         )}
       </div>

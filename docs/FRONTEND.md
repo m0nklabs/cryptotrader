@@ -86,9 +86,13 @@ theme. Keep it that way: no literal colours in fallback UI.
   component stack) — the first place to look when an operator reports a screen
   that used to work.
 - These boundaries catch render and lifecycle errors. Async failures (a rejected
-  fetch, an unreachable backend) are still handled by each view's own
-  loading/error state; aligning those onto `StatefulPanel`/`ViewWrapper` is item
-  2 of issue #170 and deliberately not part of the wiring above.
+  fetch, an unreachable backend) are handled per view; aligning those onto
+  `StatefulPanel`/`ViewWrapper` is item 2 of issue #170. Trade History is the
+  first panel migrated: `TradeHistory.tsx` renders both of its tables through
+  `StatefulPanel`, so loading, empty, backend-unavailable and error each have one
+  implementation, and a failed fetch no longer reads as an empty history. The
+  remaining components still carry their own copies; migrate them the same way,
+  one component per change, and keep the empty-versus-failed distinction visible.
 
 ### Adding a new view under the boundary
 
