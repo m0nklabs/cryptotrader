@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-10
+### Portfolio open positions use the shared state wrapper (issue #170, item 2)
+- `PortfolioDashboard.tsx` renders its open-positions table through `StatefulPanel`
+  instead of a hand-rolled loading/empty pair, the same way Trade History now does.
+- A failed positions fetch used to render "No open positions", which reads as a flat
+  book and hides the outage; it now shows the error, and an unreachable backend is
+  reported as unavailable rather than empty.
+- Covered by `frontend/src/__tests__/PortfolioDashboard.test.tsx` (populated, empty
+  and failed-fetch states); `docs/FRONTEND.md` lists both migrated panels and the
+  pattern for the rest.
+
 ## 2026-12-09
 ### Trade History panels use the shared state wrapper (issue #170, item 2)
 - `TradeHistory.tsx` now renders its two tables (executed trades and the order
