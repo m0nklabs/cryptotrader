@@ -87,12 +87,13 @@ theme. Keep it that way: no literal colours in fallback UI.
   that used to work.
 - These boundaries catch render and lifecycle errors. Async failures (a rejected
   fetch, an unreachable backend) are handled per view; aligning those onto
-  `StatefulPanel`/`ViewWrapper` is item 2 of issue #170. Trade History is the
-  first panel migrated: `TradeHistory.tsx` renders both of its tables through
-  `StatefulPanel`, so loading, empty, backend-unavailable and error each have one
-  implementation, and a failed fetch no longer reads as an empty history. The
-  remaining components still carry their own copies; migrate them the same way,
-  one component per change, and keep the empty-versus-failed distinction visible.
+  `StatefulPanel`/`ViewWrapper` is item 2 of issue #170. Two panels are migrated:
+  `TradeHistory.tsx` renders both of its tables through `StatefulPanel`, and
+  `PortfolioDashboard.tsx` renders its open-positions table the same way. In both,
+  loading, empty, backend-unavailable and error each have one implementation, and a
+  failed fetch no longer reads as an empty history or a flat book. The remaining
+  components still carry their own copies; migrate them the same way, one component
+  per change, and keep the empty-versus-failed distinction visible.
 
 ### Adding a new view under the boundary
 

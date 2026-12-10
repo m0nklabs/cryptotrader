@@ -13,13 +13,18 @@ import { useLatestPortfolioSnapshot, usePortfolioSnapshots } from '../hooks/useP
 import { usePortfolioStore } from '../stores/portfolioStore';
 import { listPositions, Position } from '../api/trading';
 import { useQuery } from '@tanstack/react-query';
+import { StatefulPanel } from './StatefulPanel';
 
 export function PortfolioDashboard() {
   const { data: latestSnapshot, isLoading: snapshotLoading } = useLatestPortfolioSnapshot();
   const { timeRange, setTimeRange } = usePortfolioStore();
 
   // Fetch current positions
-  const { data: positionsData, isLoading: positionsLoading } = useQuery<Position[]>({
+  const {
+    data: positionsData,
+    isLoading: positionsLoading,
+    error: positionsError,
+  } = useQuery<Position[]>({
     queryKey: ['positions'],
     queryFn: () => listPositions(),
     refetchInterval: 10000,
@@ -104,11 +109,12 @@ export function PortfolioDashboard() {
           <h2 className="text-sm font-semibold">Open Positions ({positions.length})</h2>
         </div>
         <div className="overflow-y-auto">
-          {positionsLoading ? (
-            <div className="p-4 text-center text-zinc-500">Loading positions...</div>
-          ) : positions.length === 0 ? (
-            <div className="p-4 text-center text-zinc-500">No open positions</div>
-          ) : (
+          <StatefulPanel
+            isLoading={positionsLoading}
+            data={positionsData ?? null}
+            error={positionsError ? (positionsError as Error).message : null}
+            emptyMessage="No open positions"
+          >
             <table className="w-full text-xs">
               <thead className="bg-zinc-900 sticky top-0">
                 <tr>
@@ -147,7 +153,7 @@ export function PortfolioDashboard() {
                 })}
               </tbody>
             </table>
-          )}
+          </StatefulPanel>
         </div>
       </div>
     </div>
