@@ -5,9 +5,14 @@
 import React, { useEffect } from 'react';
 import { useWatchlists, useWatchlist, useCreateWatchlist, useDeleteWatchlist } from '../hooks/useWatchlist';
 import { useWatchlistStore } from '../stores/watchlistStore';
+import { StatefulPanel } from './StatefulPanel';
 
 export function Watchlist() {
-  const { data: watchlistsData, isLoading: watchlistsLoading } = useWatchlists();
+  const {
+    data: watchlistsData,
+    isLoading: watchlistsLoading,
+    error: watchlistsError,
+  } = useWatchlists();
   const {
     selectedWatchlistId,
     setSelectedWatchlistId,
@@ -15,7 +20,11 @@ export function Watchlist() {
     setSelectedWatchlist,
   } = useWatchlistStore();
 
-  const { data: watchlistDetail, isLoading: detailLoading } = useWatchlist(selectedWatchlistId);
+  const {
+    data: watchlistDetail,
+    isLoading: detailLoading,
+    error: detailError,
+  } = useWatchlist(selectedWatchlistId);
   const createMutation = useCreateWatchlist();
   const deleteMutation = useDeleteWatchlist();
 
@@ -75,26 +84,38 @@ export function Watchlist() {
       <div className="flex flex-1 overflow-hidden">
         {/* Sidebar - Watchlist selector */}
         <div className="w-48 border-r border-zinc-800 overflow-y-auto">
-          {watchlists.map((list) => (
-            <div
-              key={list.id}
-              onClick={() => setSelectedWatchlistId(list.id)}
-              className={`px-4 py-3 cursor-pointer border-b border-zinc-800 hover:bg-zinc-900 ${
-                selectedWatchlistId === list.id ? 'bg-zinc-900 border-l-2 border-l-blue-500' : ''
-              }`}
-            >
-              <div className="text-sm font-medium">{list.name}</div>
-              {list.description && (
-                <div className="text-xs text-zinc-500 mt-1 truncate">{list.description}</div>
-              )}
-            </div>
-          ))}
+          <StatefulPanel
+            data={watchlistsData ?? null}
+            error={watchlistsError ? (watchlistsError as Error).message : null}
+            emptyMessage="No watchlists yet"
+          >
+            {watchlists.map((list) => (
+              <div
+                key={list.id}
+                onClick={() => setSelectedWatchlistId(list.id)}
+                className={`px-4 py-3 cursor-pointer border-b border-zinc-800 hover:bg-zinc-900 ${
+                  selectedWatchlistId === list.id ? 'bg-zinc-900 border-l-2 border-l-blue-500' : ''
+                }`}
+              >
+                <div className="text-sm font-medium">{list.name}</div>
+                {list.description && (
+                  <div className="text-xs text-zinc-500 mt-1 truncate">{list.description}</div>
+                )}
+              </div>
+            ))}
+          </StatefulPanel>
         </div>
 
         {/* Main content */}
         <div className="flex-1 overflow-hidden flex flex-col">
-          {selectedWatchlist ? (
-            <>
+          <StatefulPanel
+            isLoading={detailLoading}
+            data={selectedWatchlist ? [selectedWatchlist] : []}
+            error={detailError ? (detailError as Error).message : null}
+            emptyMessage="Select a watchlist or create a new one"
+          >
+            {selectedWatchlist && (
+              <>
               {/* Watchlist header */}
               <div className="px-4 py-3 border-b border-zinc-800 flex items-center justify-between">
                 <div>
@@ -122,12 +143,15 @@ export function Watchlist() {
 
               {/* Items table */}
               <div className="flex-1 overflow-y-auto">
-                {selectedWatchlist.items.length === 0 ? (
-                  <div className="p-8 text-center text-zinc-500">
-                    <div className="mb-2">This watchlist is empty</div>
-                    <div className="text-xs">Click "Add Symbol" to add trading pairs</div>
-                  </div>
-                ) : (
+                <StatefulPanel
+                  data={selectedWatchlist.items}
+                  renderEmpty={() => (
+                    <div className="p-8 text-center text-zinc-500">
+                      <div className="mb-2">This watchlist is empty</div>
+                      <div className="text-xs">Click "Add Symbol" to add trading pairs</div>
+                    </div>
+                  )}
+                >
                   <table className="w-full text-xs">
                     <thead className="bg-zinc-900 sticky top-0">
                       <tr>
@@ -152,14 +176,11 @@ export function Watchlist() {
                       ))}
                     </tbody>
                   </table>
-                )}
+                </StatefulPanel>
               </div>
-            </>
-          ) : (
-            <div className="flex items-center justify-center h-full text-zinc-500">
-              Select a watchlist or create a new one
-            </div>
-          )}
+              </>
+            )}
+          </StatefulPanel>
         </div>
       </div>
     </div>
