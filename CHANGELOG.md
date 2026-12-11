@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-11
+### Watchlists use the shared state wrapper (issue #170, item 2)
+- `Watchlist.tsx` renders its sidebar list, its detail pane and its items table
+  through `StatefulPanel` instead of hand-rolled branches. The detail pane's
+  `isLoading` value was already fetched but never used, so a slow detail request
+  showed "Select a watchlist or create a new one".
+- A failed watchlists fetch used to render an empty sidebar with no message,
+  which reads as "you have no watchlists" and hides the outage. Both the list and
+  the detail request now surface their error.
+- Covered by `frontend/src/__tests__/Watchlist.test.tsx` (populated, empty, failed
+  list and failed detail); `docs/FRONTEND.md` lists the migrated panels.
+
 ## 2026-12-10
 ### Portfolio open positions use the shared state wrapper (issue #170, item 2)
 - `PortfolioDashboard.tsx` renders its open-positions table through `StatefulPanel`
