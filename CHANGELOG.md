@@ -1,6 +1,17 @@
 # Changelog
 
 ## 2026-12-12
+### Bitfinex wallet reads work with real API keys
+- `BitfinexClient.get_wallets()` signed an empty request body while sending `{}`,
+  so Bitfinex rejected the call with HTTP 500 `["error",10100,"apikey: invalid"]`.
+  That reads as a bad key and hid the real cause; it stayed invisible because the
+  wallet card falls back to mock balances when no credentials are configured, and
+  because the existing test mocked `requests.post` and never compared the
+  signature with the body.
+- The signature now covers the body that is sent, and
+  `tests/test_bitfinex_client_auth.py` recomputes the signature from the posted
+  body so this cannot regress silently. Verified end-to-end against a real
+  sub-account key: `GET /wallet/balances` reports the exchange wallet it holds.
 ### Opportunity Explorer separates "no data" from "filter matches nothing" (issue #170, item 2)
 - `OpportunityExplorer.tsx` renders its table through `StatefulPanel` and uses the
   `filterPredicate`/`filteredEmptyMessage` pair, so the two empty cases are no
