@@ -127,9 +127,7 @@ class TestRequireScope:
         assert excinfo.value.status_code == 401
         assert excinfo.value.detail["error"] == "auth_required"
 
-    def test_spoofed_forwarding_cannot_make_a_lan_caller_local(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_spoofed_forwarding_cannot_make_a_lan_caller_local(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """http-proxy appends the real address, so the chain has a foreign hop.
 
         A caller that sends ``X-Forwarded-For: 127.0.0.1`` through the proxy
@@ -140,7 +138,8 @@ class TestRequireScope:
 
         with pytest.raises(HTTPException) as excinfo:
             require_scope(SCOPE_PAPER_WRITE)(
-                make_request("127.0.0.1", forwarded_for="127.0.0.1, 203.0.113.5"), None,
+                make_request("127.0.0.1", forwarded_for="127.0.0.1, 203.0.113.5"),
+                None,
             )
 
         assert excinfo.value.status_code == 401
