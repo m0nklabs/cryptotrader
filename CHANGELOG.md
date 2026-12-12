@@ -10,7 +10,6 @@
   "Wallet service not yet deployed", which stopped being true when the endpoint
   landed — and it labels mock rows as `MOCK, not real money`.
 - Existing consumers keep working: `wallets` is unchanged, `source` is additive.
->>>>>>> origin/master
 
 ### Mutating API endpoints require a scoped key (#426)
 - `POST /orders`, `DELETE /orders/{order_id}` and `POST /positions/{symbol}/close`
