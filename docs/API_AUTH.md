@@ -70,19 +70,44 @@ request" from "come back later":
 A missing or malformed `CRYPTOTRADER_API_KEYS` entry does not fail open: a request
 from outside this host is refused, and the malformed entry is reported on stderr.
 
-## The loopback exception
+## The local exception, and why the proxy is not a bypass
 
-Requests from `127.0.0.1` / `::1` are trusted without a key. The dashboard reaches
-the API through the Vite proxy on `127.0.0.1` and holds no credential of its own,
-so requiring a key from it would break the UI without making anything safer: a
-key embedded in a browser bundle is public by construction.
+Requests from `127.0.0.1` / `::1` are trusted without a key, because the dashboard
+reaches the API through the Vite proxy and holds no credential of its own. A key
+embedded in a browser bundle would be public by construction, so requiring one from
+the dashboard buys nothing.
+
+The socket address alone is **not** enough to decide that. The Vite proxy listens on
+`0.0.0.0:5176` (`host: true`) and forwards to `127.0.0.1:8000`, so a LAN client that
+reaches the proxy arrives at the API with a loopback address. Trusting it would have
+reopened exactly the hole #426 is about, one hop away.
+
+The rule is therefore: **trusted only if the socket is loopback AND the forwarded
+chain is loopback too.**
+
+- The proxy runs with `xfwd: true`, so it reports the original client in
+  `X-Forwarded-For`.
+- Loopback socket, no `X-Forwarded-For`, or a first hop of `127.0.0.1` / `::1` → local,
+  trusted.
+- Loopback socket with a LAN address in the chain → treated as a remote client and
+  required to authenticate.
+
+**Consequence, stated plainly:** a browser on another machine that opens the dashboard
+over the LAN can no longer place, cancel or close orders — its requests arrive through
+the proxy with a LAN address in the chain. Writing from the host itself still works.
+Making LAN writes work again needs the dashboard to hold a session of its own (a login
+and an `httpOnly` cookie passed through the proxy), which is a separate change, not a
+relaxed trust rule.
 
 ## Residual risk
 
 Stated rather than hidden:
 
-- **A compromised local process can still write.** It does not need a key. Closing
-  that needs a browser session or a same-origin token — a separate change.
+- **A compromised local process can still write.** It does not need a key, and it can
+  claim any `X-Forwarded-For` it likes. Closing that needs the dashboard session
+  described above or a socket-level credential — a separate change.
+- **Writes from a LAN browser are refused.** That is the security fix working, not a
+  bug: see the consequence above.
 - **Reads are unauthenticated.** Anyone who can reach `:8000` can read orders,
   positions and candles. That is the next step, not a solved problem.
 - **No inbound rate limiting.** `RateLimitMiddleware` only parses response

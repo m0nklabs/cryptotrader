@@ -6,6 +6,12 @@
   now require `Authorization: Bearer <key>` with the `paper:write` scope. Requests
   from this host are trusted without one, because the dashboard reaches the API
   through the Vite proxy and holds no credential of its own.
+- A loopback socket is not sufficient on its own: the proxy listens on `0.0.0.0`
+  and forwards from `127.0.0.1`, so a LAN client would otherwise borrow its address.
+  The proxy now sends `X-Forwarded-For` (`xfwd: true`) and a request is trusted only
+  when the forwarded chain is local too. **Consequence:** the dashboard can place and
+  cancel orders from the host, but not from a browser on another machine, until it
+  has a session of its own.
 - Keys are stored as SHA-256 hashes in `CRYPTOTRADER_API_KEYS`, so a leaked `.env`
   yields no usable credential. Issue one with
   `.venv/bin/python -m api.auth generate <name> "paper:write"`.

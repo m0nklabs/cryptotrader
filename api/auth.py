@@ -44,7 +44,11 @@ import sys
 from dataclasses import dataclass
 from typing import Callable
 
+import logging
+
 from fastapi import Header, HTTPException, Request, status
+
+logger = logging.getLogger(__name__)
 
 SCOPE_READ = "read"
 SCOPE_PAPER_WRITE = "paper:write"
@@ -55,6 +59,15 @@ VALID_SCOPES = frozenset({SCOPE_READ, SCOPE_PAPER_WRITE, SCOPE_LIVE_WRITE})
 ENV_VAR = "CRYPTOTRADER_API_KEYS"
 
 _LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1"})
+
+
+@dataclass(frozen=True)
+class Actor:
+    """Who is making the request. Returned by :func:`require_scope`."""
+
+    name: str
+    scopes: frozenset[str]
+    credential: str  # "key" for a presented key, "loopback" for a trusted local call
 
 
 @dataclass(frozen=True)
@@ -133,6 +146,28 @@ def _is_loopback(request: Request) -> bool:
     return host in _LOOPBACK
 
 
+def _forwarded_chain(request: Request) -> list[str]:
+    """Addresses a proxy reports for the original client, nearest first."""
+    raw = request.headers.get("x-forwarded-for") or request.headers.get("x-real-ip") or ""
+    return [hop.strip() for hop in raw.split(",") if hop.strip()]
+
+
+def _is_trusted_local(request: Request) -> bool:
+    """True only for a request that provably came from this host.
+
+    The socket being loopback is not enough: the dashboard's Vite proxy forwards
+    to 127.0.0.1 while itself listening on 0.0.0.0, so a LAN client reaching the
+    proxy would otherwise arrive here as a local caller. When a proxy identifies
+    the original client (``X-Forwarded-For``), the first hop decides.
+    """
+    if not _is_loopback(request):
+        return False
+    chain = _forwarded_chain(request)
+    if not chain:
+        return True
+    return chain[0] in _LOOPBACK
+
+
 def _presented(authorization: str | None) -> str | None:
     if not authorization:
         return None
@@ -149,15 +184,22 @@ def _deny(status_code: int, error: str, message: str) -> HTTPException:
     )
 
 
-def require_scope(scope: str) -> Callable[..., None]:
-    """Build a dependency enforcing ``scope`` on a mutating endpoint."""
+LOCAL_ACTOR = Actor(name="local", scopes=frozenset(VALID_SCOPES), credential="loopback")
+
+
+def require_scope(scope: str) -> Callable[..., Actor]:
+    """Build a dependency enforcing ``scope`` and returning the verified actor."""
 
     def dependency(
         request: Request,
         authorization: str | None = Header(default=None, alias="Authorization"),
-    ) -> None:
-        if _is_loopback(request):
-            return
+    ) -> Actor:
+        if _is_trusted_local(request):
+            logger.info(
+                "mutating request %s %s by %s (%s)",
+                request.method, request.url.path, LOCAL_ACTOR.name, LOCAL_ACTOR.credential,
+            )
+            return LOCAL_ACTOR
 
         presented = _presented(authorization)
         if presented is None:
@@ -182,6 +224,12 @@ def require_scope(scope: str) -> Callable[..., None]:
                 "scope_missing",
                 f"This credential does not carry the '{scope}' scope.",
             )
+
+        logger.info(
+            "mutating request %s %s by %s (%s)",
+            request.method, request.url.path, key.name, "key",
+        )
+        return Actor(name=key.name, scopes=key.scopes, credential="key")
 
     return dependency
 

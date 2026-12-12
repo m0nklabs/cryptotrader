@@ -27,8 +27,19 @@ from api.auth import (
 )
 
 
-def make_request(host: str) -> Request:
-    return Request({"type": "http", "client": (host, 12345), "headers": []})
+def make_request(host: str, forwarded_for: str | None = None) -> Request:
+    headers = []
+    if forwarded_for is not None:
+        headers.append((b"x-forwarded-for", forwarded_for.encode()))
+    return Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/orders",
+            "client": (host, 12345),
+            "headers": headers,
+        }
+    )
 
 
 def key_env(name: str = "a33", scopes: str = "paper:write") -> tuple[str, str]:
@@ -76,9 +87,11 @@ class TestGenerateKey:
         presented, entry = key_env()
         monkeypatch.setenv(ENV_VAR, entry)
 
-        require_scope(SCOPE_PAPER_WRITE)(
+        actor = require_scope(SCOPE_PAPER_WRITE)(
             make_request("203.0.113.5"), f"Bearer {presented}",
         )
+        assert actor.name == "a33"
+        assert actor.credential == "key"
 
     def test_rejects_unknown_scope(self) -> None:
         with pytest.raises(ValueError):
@@ -89,7 +102,37 @@ class TestRequireScope:
     def test_loopback_is_trusted_without_a_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(ENV_VAR, raising=False)
 
-        require_scope(SCOPE_PAPER_WRITE)(make_request("127.0.0.1"), None)
+        actor = require_scope(SCOPE_PAPER_WRITE)(make_request("127.0.0.1"), None)
+        assert actor.name == "local"
+        assert actor.credential == "loopback"
+
+    def test_loopback_proxying_a_lan_client_is_not_trusted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The Vite proxy listens on 0.0.0.0 and forwards from 127.0.0.1.
+
+        Trusting the socket address alone would let any LAN client write through it.
+        """
+        monkeypatch.setenv(ENV_VAR, key_env()[1])
+
+        with pytest.raises(HTTPException) as excinfo:
+            require_scope(SCOPE_PAPER_WRITE)(
+                make_request("127.0.0.1", forwarded_for="203.0.113.5"), None,
+            )
+
+        assert excinfo.value.status_code == 401
+        assert excinfo.value.detail["error"] == "auth_required"
+
+    def test_loopback_proxying_a_local_browser_is_trusted(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(ENV_VAR, raising=False)
+
+        actor = require_scope(SCOPE_PAPER_WRITE)(
+            make_request("127.0.0.1", forwarded_for="127.0.0.1"), None,
+        )
+
+        assert actor.credential == "loopback"
 
     def test_remote_without_a_key_is_denied(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(ENV_VAR, key_env()[1])
@@ -139,26 +182,60 @@ class TestRequireScope:
         assert key.allows(SCOPE_LIVE_WRITE) is False
 
 
-class TestRouteWiring:
-    """A guard that exists in a module but not on a route protects nothing."""
+class TestEnforcementOverHttp:
+    """HTTP-level checks: a dependency declared but never run protects nothing.
+
+    These use a non-loopback client address, so the local exception cannot mask a
+    missing guard, and they go through the real app so the wiring is exercised.
+    """
+
+    REMOTE = ("203.0.113.5", 49152)
 
     @staticmethod
-    def _protected(route) -> bool:
-        return any(getattr(dep, "dependency", None) is not None for dep in route.dependencies)
+    def _client():
+        from fastapi.testclient import TestClient
 
-    def test_mutating_routes_carry_a_scope_dependency(self) -> None:
         from api.main import app
 
-        guarded = {
-            ("POST", "/orders"),
-            ("DELETE", "/orders/{order_id}"),
-            ("POST", "/positions/{symbol}/close"),
-        }
-        found = {}
-        for route in app.routes:
-            for method in getattr(route, "methods", set()) or set():
-                if (method, getattr(route, "path", None)) in guarded:
-                    found[(method, route.path)] = self._protected(route)
+        return TestClient(app, client=TestEnforcementOverHttp.REMOTE)
 
-        assert set(found) == guarded, f"routes not found: {guarded - set(found)}"
-        assert all(found.values()), f"unguarded routes: {[k for k, v in found.items() if not v]}"
+    def test_place_order_without_a_credential_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv(ENV_VAR, key_env()[1])
+
+        response = self._client().post("/orders", json={})
+
+        assert response.status_code == 401
+        assert response.json()["detail"]["error"] == "auth_required"
+
+    def test_cancel_order_without_a_credential_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv(ENV_VAR, key_env()[1])
+
+        response = self._client().delete("/orders/1")
+
+        assert response.status_code == 401
+
+    def test_close_position_without_a_credential_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv(ENV_VAR, key_env()[1])
+
+        response = self._client().post("/positions/BTCUSD/close?market_price=1")
+
+        assert response.status_code == 401
+
+    def test_read_only_credential_cannot_place_an_order(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        presented, entry = key_env(scopes="read")
+        monkeypatch.setenv(ENV_VAR, entry)
+
+        response = self._client().post(
+            "/orders", json={}, headers={"Authorization": f"Bearer {presented}"},
+        )
+
+        assert response.status_code == 403
+        assert response.json()["detail"]["error"] == "scope_missing"

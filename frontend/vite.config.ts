@@ -7,7 +7,15 @@ const BACKEND_HTTP = process.env.VITE_API_PROXY_TARGET || `http://127.0.0.1:${BA
 const BACKEND_WS = process.env.VITE_WS_PROXY_TARGET || BACKEND_HTTP.replace(/^http/, 'ws')
 // Set VITE_DISABLE_SSL_VERIFY=true for self-signed certs in local dev.
 const DISABLE_SSL_VERIFY = process.env.VITE_DISABLE_SSL_VERIFY === 'true'
-const REST_PROXY = { target: BACKEND_HTTP, changeOrigin: true, secure: !DISABLE_SSL_VERIFY }
+// `xfwd` makes the proxy report the original client in X-Forwarded-For. The API
+// trusts a loopback socket only when the forwarded chain is loopback too, so a LAN
+// client cannot borrow the proxy's local address to reach a mutating endpoint.
+const REST_PROXY = {
+  target: BACKEND_HTTP,
+  changeOrigin: true,
+  xfwd: true,
+  secure: !DISABLE_SSL_VERIFY,
+}
 
 const sharedProxy = {
   '/api': {
@@ -19,6 +27,7 @@ const sharedProxy = {
     target: BACKEND_WS,
     ws: true,
     changeOrigin: true,
+    xfwd: true,
   },
   '/healthz': REST_PROXY,
   '/health': REST_PROXY,

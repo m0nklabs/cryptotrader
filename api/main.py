@@ -34,7 +34,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Path
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from api.auth import SCOPE_PAPER_WRITE, require_scope
+from api.auth import SCOPE_PAPER_WRITE, Actor, require_scope
 from api.candle_stream import get_candle_stream_service
 from core.execution.paper import PaperExecutor, PaperOrder, PaperPosition
 from core.execution.execution_orchestrator import ExecutionOrchestrator
@@ -978,8 +978,11 @@ def _position_to_response(position: PaperPosition, current_price: Decimal) -> di
     }
 
 
-@app.post("/orders", dependencies=[Depends(require_scope(SCOPE_PAPER_WRITE))])
-async def place_order(request: OrderRequest) -> dict[str, Any]:
+@app.post("/orders")
+async def place_order(
+    request: OrderRequest,
+    actor: Actor = Depends(require_scope(SCOPE_PAPER_WRITE)),
+) -> dict[str, Any]:
     """Place a paper trading order.
 
     Routes market orders through the shared ExecutionOrchestrator so they
@@ -1140,9 +1143,10 @@ async def get_order(
     return _order_to_response(order)
 
 
-@app.delete("/orders/{order_id}", dependencies=[Depends(require_scope(SCOPE_PAPER_WRITE))])
+@app.delete("/orders/{order_id}")
 async def cancel_order(
     order_id: int = Path(..., description="Order ID to cancel"),
+    actor: Actor = Depends(require_scope(SCOPE_PAPER_WRITE)),
 ) -> dict[str, Any]:
     """Cancel a pending paper order.
 
@@ -1215,10 +1219,11 @@ async def list_positions(
     return {"positions": result}
 
 
-@app.post("/positions/{symbol}/close", dependencies=[Depends(require_scope(SCOPE_PAPER_WRITE))])
+@app.post("/positions/{symbol}/close")
 async def close_position(
     symbol: str = Path(..., description="Symbol to close"),
     market_price: Decimal = Query(..., gt=0, description="Current market price for closing"),
+    actor: Actor = Depends(require_scope(SCOPE_PAPER_WRITE)),
 ) -> dict[str, Any]:
     """Close an open position at market price.
 
