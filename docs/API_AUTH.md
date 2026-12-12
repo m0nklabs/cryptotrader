@@ -92,6 +92,13 @@ chain is loopback too.**
 - Loopback socket with a LAN address in the chain → treated as a remote client and
   required to authenticate.
 
+A third gate applies to browser requests. Any web page can submit a plain HTML form
+to `http://127.0.0.1:8000/...` without a bearer header and without a CORS preflight, so
+the socket being local says nothing about who sent it. A request that carries an
+`Origin` header from a port other than the dashboard's (`CRYPTOTRADER_DASHBOARD_PORT`,
+default `5176`) is refused even from loopback. Non-browser clients send no `Origin`
+and are unaffected.
+
 **Consequence, stated plainly:** a browser on another machine that opens the dashboard
 over the LAN can no longer place, cancel or close orders — its requests arrive through
 the proxy with a LAN address in the chain. Writing from the host itself still works.

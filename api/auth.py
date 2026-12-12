@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 import logging
+from urllib.parse import urlparse
 
 from fastapi import Header, HTTPException, Request, status
 
@@ -59,6 +60,10 @@ VALID_SCOPES = frozenset({SCOPE_READ, SCOPE_PAPER_WRITE, SCOPE_LIVE_WRITE})
 ENV_VAR = "CRYPTOTRADER_API_KEYS"
 
 _LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1"})
+
+# The dashboard is served on this port; a browser request carrying an Origin from
+# any other port is a third-party page, not the dashboard.
+DASHBOARD_PORT = int(os.environ.get("CRYPTOTRADER_DASHBOARD_PORT", "5176"))
 
 
 @dataclass(frozen=True)
@@ -173,6 +178,31 @@ def _is_trusted_local(request: Request) -> bool:
     return all(hop in _LOOPBACK for hop in chain)
 
 
+def _origin_port(origin: str) -> str | None:
+    """Port of an Origin header, or None when it cannot be parsed."""
+    try:
+        parsed = urlparse(origin)
+    except ValueError:
+        return None
+    if not parsed.scheme or not parsed.hostname:
+        return None
+    return str(parsed.port or (443 if parsed.scheme == "https" else 80))
+
+
+def _is_browser_origin(request: Request) -> bool:
+    """True when a browser from somewhere other than the dashboard sent this.
+
+    A plain HTML form on any web page can POST to ``http://127.0.0.1:8000`` without
+    a bearer header and without a CORS preflight, so the socket being loopback is
+    not enough for a cross-origin browser request. Only the dashboard's own origin
+    keeps the local exemption.
+    """
+    origin = request.headers.get("origin")
+    if not origin:
+        return False
+    return _origin_port(origin) != str(DASHBOARD_PORT)
+
+
 def _presented(authorization: str | None) -> str | None:
     if not authorization:
         return None
@@ -200,6 +230,12 @@ def require_scope(scope: str) -> Callable[..., Actor]:
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> Actor:
         if _is_trusted_local(request):
+            if _is_browser_origin(request):
+                raise _deny(
+                    status.HTTP_401_UNAUTHORIZED,
+                    "auth_required",
+                    "Cross-origin browser request: send 'Authorization: Bearer <key>'.",
+                )
             logger.info(
                 "mutating request %s %s by %s (%s)",
                 request.method,

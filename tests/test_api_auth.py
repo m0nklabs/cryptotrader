@@ -27,10 +27,14 @@ from api.auth import (
 )
 
 
-def make_request(host: str, forwarded_for: str | None = None) -> Request:
+def make_request(
+    host: str, forwarded_for: str | None = None, origin: str | None = None,
+) -> Request:
     headers = []
     if forwarded_for is not None:
         headers.append((b"x-forwarded-for", forwarded_for.encode()))
+    if origin is not None:
+        headers.append((b"origin", origin.encode()))
     return Request(
         {
             "type": "http",
@@ -141,6 +145,29 @@ class TestRequireScope:
 
         assert excinfo.value.status_code == 401
         assert excinfo.value.detail["error"] == "auth_required"
+
+    def test_cross_origin_browser_request_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """A page on any site can form-POST to 127.0.0.1 without a bearer header."""
+        monkeypatch.delenv(ENV_VAR, raising=False)
+
+        with pytest.raises(HTTPException) as excinfo:
+            require_scope(SCOPE_PAPER_WRITE)(
+                make_request("127.0.0.1", origin="https://evil.example"), None,
+            )
+
+        assert excinfo.value.status_code == 401
+        assert excinfo.value.detail["error"] == "auth_required"
+
+    def test_dashboard_origin_keeps_the_local_exemption(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(ENV_VAR, raising=False)
+
+        actor = require_scope(SCOPE_PAPER_WRITE)(
+            make_request("127.0.0.1", origin="http://192.168.1.2:5176"), None,
+        )
+
+        assert actor.credential == "loopback"
 
     def test_loopback_proxying_a_local_browser_is_trusted(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(ENV_VAR, raising=False)
