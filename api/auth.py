@@ -205,7 +205,7 @@ def generate_key(name: str, scopes: list[str] | str) -> tuple[str, str]:
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or argv[0] != "generate":
-        print(f"usage: python -m api.auth generate <name> <scope[+scope]>", file=sys.stderr)
+        print("usage: python -m api.auth generate <name> <scope[+scope]>", file=sys.stderr)
         return 2
     if len(argv) < 3:
         print("usage: python -m api.auth generate <name> <scope[+scope]>", file=sys.stderr)
