@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-12
+### Opportunity Explorer separates "no data" from "filter matches nothing" (issue #170, item 2)
+- `OpportunityExplorer.tsx` renders its table through `StatefulPanel` and uses the
+  `filterPredicate`/`filteredEmptyMessage` pair, so the two empty cases are no
+  longer the same message: an empty dataset says "No opportunities found", while a
+  BUY/SELL filter that matches nothing says which filter matched nothing.
+- Loading and error states also moved into the table area instead of replacing the
+  whole widget, so the ALL/BUY/SELL controls stay reachable when a filter empties
+  the table. Previously the early returns hid them, which was a dead end.
+- Covered by `frontend/src/__tests__/OpportunityExplorer.test.tsx` (populated,
+  empty, filtered-empty and failed fetch); `docs/FRONTEND.md` lists the migrated
+  panels.
+
 ## 2026-12-11
 ### Watchlists use the shared state wrapper (issue #170, item 2)
 - `Watchlist.tsx` renders its sidebar list, its detail pane and its items table
