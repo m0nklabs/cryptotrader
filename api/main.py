@@ -12,7 +12,9 @@ This module provides a minimal HTTP API service for:
 
 Requirements:
 - DATABASE_URL must be set in environment
-- No authentication (local network only)
+- Mutating endpoints require an API key with the paper:write scope unless the
+  request arrives from this host (the dashboard talks to the API over the Vite
+  proxy on 127.0.0.1 and holds no credential of its own). See api/auth.py.
 """
 
 from __future__ import annotations
@@ -28,10 +30,11 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Query, Path
+from fastapi import Depends, FastAPI, HTTPException, Query, Path
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from api.auth import SCOPE_PAPER_WRITE, require_scope
 from api.candle_stream import get_candle_stream_service
 from core.execution.paper import PaperExecutor, PaperOrder, PaperPosition
 from core.execution.execution_orchestrator import ExecutionOrchestrator
@@ -975,7 +978,7 @@ def _position_to_response(position: PaperPosition, current_price: Decimal) -> di
     }
 
 
-@app.post("/orders")
+@app.post("/orders", dependencies=[Depends(require_scope(SCOPE_PAPER_WRITE))])
 async def place_order(request: OrderRequest) -> dict[str, Any]:
     """Place a paper trading order.
 
@@ -1137,7 +1140,7 @@ async def get_order(
     return _order_to_response(order)
 
 
-@app.delete("/orders/{order_id}")
+@app.delete("/orders/{order_id}", dependencies=[Depends(require_scope(SCOPE_PAPER_WRITE))])
 async def cancel_order(
     order_id: int = Path(..., description="Order ID to cancel"),
 ) -> dict[str, Any]:
@@ -1212,7 +1215,7 @@ async def list_positions(
     return {"positions": result}
 
 
-@app.post("/positions/{symbol}/close")
+@app.post("/positions/{symbol}/close", dependencies=[Depends(require_scope(SCOPE_PAPER_WRITE))])
 async def close_position(
     symbol: str = Path(..., description="Symbol to close"),
     market_price: Decimal = Query(..., gt=0, description="Current market price for closing"),

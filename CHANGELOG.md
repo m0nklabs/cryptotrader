@@ -1,6 +1,21 @@
 # Changelog
 
 ## 2026-12-12
+### Mutating API endpoints require a scoped key (#426)
+- `POST /orders`, `DELETE /orders/{order_id}` and `POST /positions/{symbol}/close`
+  now require `Authorization: Bearer <key>` with the `paper:write` scope. Requests
+  from this host are trusted without one, because the dashboard reaches the API
+  through the Vite proxy and holds no credential of its own.
+- Keys are stored as SHA-256 hashes in `CRYPTOTRADER_API_KEYS`, so a leaked `.env`
+  yields no usable credential. Issue one with
+  `.venv/bin/python -m api.auth generate <name> "paper:write"`.
+- Refusals are structured and non-retryable: `auth_required` (401),
+  `invalid_key` (401), `scope_missing` (403), each with `retryable: false`.
+- Documented in `docs/API_AUTH.md`, including the residual risk: a compromised
+  local process can still write, reads remain open, and there is no inbound rate
+  limit or idempotency yet.
+- Covered by `tests/test_api_auth.py`, which also asserts that the guard is
+  attached to each route so a refactor cannot silently drop it.
 ### Bitfinex wallet reads work with real API keys
 - `BitfinexClient.get_wallets()` signed an empty request body while sending `{}`,
   so Bitfinex rejected the call with HTTP 500 `["error",10100,"apikey: invalid"]`.
