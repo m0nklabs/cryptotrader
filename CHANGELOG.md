@@ -1,6 +1,15 @@
 # Changelog
 
 ## 2026-12-12
+### The wallet card tells the truth about its source (#491)
+- `GET /wallet/balances` now returns `"source": "mock" | "bitfinex"` next to
+  `wallets`. Without a Bitfinex key it answers with three fabricated rows
+  (10000 USD / 0.5 BTC / 2 ETH) that were indistinguishable from a funded
+  account.
+- The dashboard wallet panel is enabled again — it had been hardcoded off with
+  "Wallet service not yet deployed", which stopped being true when the endpoint
+  landed — and it labels mock rows as `MOCK, not real money`.
+- Existing consumers keep working: `wallets` is unchanged, `source` is additive.
 ### Bitfinex wallet reads work with real API keys
 - `BitfinexClient.get_wallets()` signed an empty request body while sending `{}`,
   so Bitfinex rejected the call with HTTP 500 `["error",10100,"apikey: invalid"]`.

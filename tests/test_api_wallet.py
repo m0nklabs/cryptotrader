@@ -46,7 +46,9 @@ def test_wallet_balances_mock_in_paper_mode() -> None:
     resp = client.get("/wallet/balances")
     assert resp.status_code == 200
     body = resp.json()
-    assert set(body) == {"wallets"}
+    assert set(body) == {"source", "wallets"}
+    # The caller must be able to tell fabricated rows from a funded account (#491).
+    assert body["source"] == "mock"
     wallets = body["wallets"]
     assert isinstance(wallets, list) and len(wallets) == 3
     for w in wallets:
@@ -74,6 +76,7 @@ def test_wallet_balances_real_client_path(monkeypatch: pytest.MonkeyPatch) -> No
 
     resp = client.get("/wallet/balances")
     assert resp.status_code == 200
+    assert resp.json()["source"] == "bitfinex"
     wallets = resp.json()["wallets"]
     assert wallets == [
         {"type": "exchange", "currency": "USD", "balance": 5.0, "available": 4.0},
