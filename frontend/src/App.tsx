@@ -220,6 +220,7 @@ export default function App() {
   const [wallets, setWallets] = useState<Wallet[]>([])
   const [walletsError, setWalletsError] = useState<string | null>(null)
   const [walletsLoading, setWalletsLoading] = useState(false)
+  const [walletSource, setWalletSource] = useState<string | null>(null)
 
   const [ingestionStatus, setIngestionStatus] = useState<{
     apiReachable: boolean
@@ -784,8 +785,9 @@ export default function App() {
     }
   }, [chartTimeframe, selectedExchange])
 
-  // Wallet balances - disabled until wallets-data service is deployed
-  const WALLETS_SERVICE_ENABLED = false
+  // Wallet balances. The endpoint exists on the main API; it answers with mock rows
+  // when no Bitfinex key is configured, and the response says so via `source`.
+  const WALLETS_SERVICE_ENABLED = true
   useEffect(() => {
     if (!WALLETS_SERVICE_ENABLED) {
       setWalletsLoading(false)
@@ -828,6 +830,8 @@ export default function App() {
           const walletsData = Array.isArray(p.wallets) ? p.wallets : Array.isArray(p.balances) ? p.balances : null
           if (!Array.isArray(walletsData)) throw new Error('Unexpected response format')
 
+          const source = typeof p.source === 'string' ? p.source : null
+
           const parsed: Wallet[] = walletsData
             .map((w) => {
               if (!w || typeof w !== 'object') return null
@@ -842,6 +846,7 @@ export default function App() {
             })
             .filter((w): w is Wallet => w !== null && w.balance > 0.0001)
 
+          setWalletSource(source)
           setWallets(parsed)
         })
         .catch((err: unknown) => {
@@ -1350,7 +1355,14 @@ export default function App() {
                 )}
               </Panel>
 
-              <Panel title="Wallet" subtitle="Bitfinex balances">
+              <Panel
+                title="Wallet"
+                subtitle={
+                  walletSource === 'mock'
+                    ? 'Bitfinex balances — MOCK, not real money'
+                    : 'Bitfinex balances'
+                }
+              >
                 {walletsLoading && wallets.length === 0 ? (
                   <div className="text-xs text-gray-600 dark:text-gray-400">Loading balances...</div>
                 ) : walletsError ? (

@@ -1,6 +1,17 @@
 # Changelog
 
 ## 2026-12-12
+### The wallet card tells the truth about its source (#491)
+- `GET /wallet/balances` now returns `"source": "mock" | "bitfinex"` next to
+  `wallets`. Without a Bitfinex key it answers with three fabricated rows
+  (10000 USD / 0.5 BTC / 2 ETH) that were indistinguishable from a funded
+  account.
+- The dashboard wallet panel is enabled again — it had been hardcoded off with
+  "Wallet service not yet deployed", which stopped being true when the endpoint
+  landed — and it labels mock rows as `MOCK, not real money`.
+- Existing consumers keep working: `wallets` is unchanged, `source` is additive.
+>>>>>>> origin/master
+
 ### Mutating API endpoints require a scoped key (#426)
 - `POST /orders`, `DELETE /orders/{order_id}` and `POST /positions/{symbol}/close`
   now require `Authorization: Bearer <key>` with the `paper:write` scope. Requests
@@ -20,8 +31,9 @@
 - Documented in `docs/API_AUTH.md`, including the residual risk: a compromised
   local process can still write, reads remain open, and there is no inbound rate
   limit or idempotency yet.
-- Covered by `tests/test_api_auth.py`, which also asserts that the guard is
-  attached to each route so a refactor cannot silently drop it.
+- Covered by `tests/test_api_auth.py`: HTTP-level checks on all three routes from a
+  non-loopback client (401 without a credential, 403 with a read-only one), so a
+  no-op guard cannot pass by accident.
 ### Bitfinex wallet reads work with real API keys
 - `BitfinexClient.get_wallets()` signed an empty request body while sending `{}`,
   so Bitfinex rejected the call with HTTP 500 `["error",10100,"apikey: invalid"]`.
