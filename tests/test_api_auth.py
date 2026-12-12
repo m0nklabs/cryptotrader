@@ -107,9 +107,7 @@ class TestRequireScope:
         assert actor.name == "local"
         assert actor.credential == "loopback"
 
-    def test_loopback_proxying_a_lan_client_is_not_trusted(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_loopback_proxying_a_lan_client_is_not_trusted(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """The Vite proxy listens on 0.0.0.0 and forwards from 127.0.0.1.
 
         Trusting the socket address alone would let any LAN client write through it.
@@ -118,19 +116,19 @@ class TestRequireScope:
 
         with pytest.raises(HTTPException) as excinfo:
             require_scope(SCOPE_PAPER_WRITE)(
-                make_request("127.0.0.1", forwarded_for="203.0.113.5"), None,
+                make_request("127.0.0.1", forwarded_for="203.0.113.5"),
+                None,
             )
 
         assert excinfo.value.status_code == 401
         assert excinfo.value.detail["error"] == "auth_required"
 
-    def test_loopback_proxying_a_local_browser_is_trusted(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_loopback_proxying_a_local_browser_is_trusted(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(ENV_VAR, raising=False)
 
         actor = require_scope(SCOPE_PAPER_WRITE)(
-            make_request("127.0.0.1", forwarded_for="127.0.0.1"), None,
+            make_request("127.0.0.1", forwarded_for="127.0.0.1"),
+            None,
         )
 
         assert actor.credential == "loopback"
@@ -209,7 +207,8 @@ class TestEnforcementOverHttp:
         return TestClient(app, client=TestEnforcementOverHttp.REMOTE)
 
     def test_place_order_without_a_credential_is_refused(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setenv(ENV_VAR, key_env()[1])
 
@@ -219,7 +218,8 @@ class TestEnforcementOverHttp:
         assert response.json()["detail"]["error"] == "auth_required"
 
     def test_cancel_order_without_a_credential_is_refused(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setenv(ENV_VAR, key_env()[1])
 
@@ -228,7 +228,8 @@ class TestEnforcementOverHttp:
         assert response.status_code == 401
 
     def test_close_position_without_a_credential_is_refused(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         monkeypatch.setenv(ENV_VAR, key_env()[1])
 
@@ -237,13 +238,16 @@ class TestEnforcementOverHttp:
         assert response.status_code == 401
 
     def test_read_only_credential_cannot_place_an_order(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         presented, entry = key_env(scopes="read")
         monkeypatch.setenv(ENV_VAR, entry)
 
         response = self._client().post(
-            "/orders", json={}, headers={"Authorization": f"Bearer {presented}"},
+            "/orders",
+            json={},
+            headers={"Authorization": f"Bearer {presented}"},
         )
 
         assert response.status_code == 403

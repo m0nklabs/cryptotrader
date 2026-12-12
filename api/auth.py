@@ -197,7 +197,10 @@ def require_scope(scope: str) -> Callable[..., Actor]:
         if _is_trusted_local(request):
             logger.info(
                 "mutating request %s %s by %s (%s)",
-                request.method, request.url.path, LOCAL_ACTOR.name, LOCAL_ACTOR.credential,
+                request.method,
+                request.url.path,
+                LOCAL_ACTOR.name,
+                LOCAL_ACTOR.credential,
             )
             return LOCAL_ACTOR
 
@@ -227,7 +230,10 @@ def require_scope(scope: str) -> Callable[..., Actor]:
 
         logger.info(
             "mutating request %s %s by %s (%s)",
-            request.method, request.url.path, key.name, "key",
+            request.method,
+            request.url.path,
+            key.name,
+            "key",
         )
         return Actor(name=key.name, scopes=key.scopes, credential="key")
 
