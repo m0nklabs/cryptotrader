@@ -158,14 +158,19 @@ def _is_trusted_local(request: Request) -> bool:
     The socket being loopback is not enough: the dashboard's Vite proxy forwards
     to 127.0.0.1 while itself listening on 0.0.0.0, so a LAN client reaching the
     proxy would otherwise arrive here as a local caller. When a proxy identifies
-    the original client (``X-Forwarded-For``), the first hop decides.
+    the original client (``X-Forwarded-For``), **every** reported hop must be local.
+
+    Every hop, not the first one: ``http-proxy`` appends the socket address to the
+    header it received, so a LAN caller that sends ``X-Forwarded-For: 127.0.0.1``
+    through the proxy produces ``127.0.0.1, <real address>``. Trusting the first
+    entry would let the caller write its own alibi.
     """
     if not _is_loopback(request):
         return False
     chain = _forwarded_chain(request)
     if not chain:
         return True
-    return chain[0] in _LOOPBACK
+    return all(hop in _LOOPBACK for hop in chain)
 
 
 def _presented(authorization: str | None) -> str | None:
