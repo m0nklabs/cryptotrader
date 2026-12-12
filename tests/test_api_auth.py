@@ -88,7 +88,8 @@ class TestGenerateKey:
         monkeypatch.setenv(ENV_VAR, entry)
 
         actor = require_scope(SCOPE_PAPER_WRITE)(
-            make_request("203.0.113.5"), f"Bearer {presented}",
+            make_request("203.0.113.5"),
+            f"Bearer {presented}",
         )
         assert actor.name == "a33"
         assert actor.credential == "key"
@@ -149,7 +150,8 @@ class TestRequireScope:
 
         with pytest.raises(HTTPException) as excinfo:
             require_scope(SCOPE_PAPER_WRITE)(
-                make_request("203.0.113.5"), "Bearer aa11.deadbeef",
+                make_request("203.0.113.5"),
+                "Bearer aa11.deadbeef",
             )
 
         assert excinfo.value.status_code == 401
@@ -161,7 +163,8 @@ class TestRequireScope:
 
         with pytest.raises(HTTPException) as excinfo:
             require_scope(SCOPE_PAPER_WRITE)(
-                make_request("203.0.113.5"), f"Bearer {presented}",
+                make_request("203.0.113.5"),
+                f"Bearer {presented}",
             )
 
         assert excinfo.value.status_code == 403
@@ -169,14 +172,20 @@ class TestRequireScope:
 
     def test_live_scope_implies_paper_scope(self) -> None:
         key = auth.ApiKey(
-            name="a33", prefix="aa11", digest="dead", scopes=frozenset({SCOPE_LIVE_WRITE}),
+            name="a33",
+            prefix="aa11",
+            digest="dead",
+            scopes=frozenset({SCOPE_LIVE_WRITE}),
         )
 
         assert key.allows(SCOPE_PAPER_WRITE) is True
 
     def test_paper_scope_does_not_imply_live_scope(self) -> None:
         key = auth.ApiKey(
-            name="a33", prefix="aa11", digest="dead", scopes=frozenset({SCOPE_PAPER_WRITE}),
+            name="a33",
+            prefix="aa11",
+            digest="dead",
+            scopes=frozenset({SCOPE_PAPER_WRITE}),
         )
 
         assert key.allows(SCOPE_LIVE_WRITE) is False
