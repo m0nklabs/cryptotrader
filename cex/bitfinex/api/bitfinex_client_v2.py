@@ -399,8 +399,11 @@ class BitfinexClient:
         signature_path = f"/v2{path}"
         url = f"{self.BASE_URL}{path}"
 
-        # Build authentication headers
-        headers = build_auth_headers(self.api_key, self.api_secret, signature_path)
+        # Build authentication headers. The signature must cover the exact body
+        # that is sent: signing an empty body while sending "{}" makes Bitfinex
+        # answer HTTP 500 "apikey: invalid", which reads like a bad key and hides
+        # the real cause.
+        headers = build_auth_headers(self.api_key, self.api_secret, signature_path, {})
 
         # Make authenticated request
         response = requests.post(url, headers=headers, json={}, timeout=10)

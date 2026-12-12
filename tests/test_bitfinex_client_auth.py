@@ -4,6 +4,7 @@ Unit tests for BitfinexClient authenticated requests.
 Tests the client's use of authentication helper with mocked HTTP requests.
 """
 
+import json
 from pathlib import Path
 import sys
 from unittest.mock import Mock, patch
@@ -14,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from cex.bitfinex.api.auth import generate_signature
 from cex.bitfinex.api.bitfinex_client_v2 import BitfinexClient
 
 
@@ -54,6 +56,36 @@ class TestBitfinexClientAuth:
         assert "bfx-nonce" in headers
         assert "bfx-apikey" in headers
         assert "bfx-signature" in headers
+
+    @patch("cex.bitfinex.api.bitfinex_client_v2.requests.post")
+    def test_get_wallets_signature_covers_the_body_it_sends(self, mock_post: Mock) -> None:
+        """The signature must cover the JSON body that is actually sent.
+
+        Bitfinex verifies the signature over the request body. Signing an empty
+        body while sending "{}" is rejected with HTTP 500 "apikey: invalid",
+        which looks like a credential problem and hides the real cause.
+        """
+        mock_response = Mock()
+        mock_response.json.return_value = []
+        mock_post.return_value = mock_response
+
+        secret = "test_secret"
+        client = BitfinexClient(api_key="test_key", api_secret=secret)
+
+        client.get_wallets()
+
+        _, call_kwargs = mock_post.call_args
+        sent_body = call_kwargs.get("json")
+        headers = call_kwargs["headers"]
+
+        expected = generate_signature(
+            secret,
+            headers["bfx-nonce"],
+            "/v2/auth/r/wallets",
+            json.dumps(sent_body) if sent_body is not None else "",
+        )
+
+        assert headers["bfx-signature"] == expected, "signature does not cover the sent body"
 
     @patch("cex.bitfinex.api.bitfinex_client_v2.requests.post")
     def test_get_wallets_parses_response(self, mock_post: Mock) -> None:
