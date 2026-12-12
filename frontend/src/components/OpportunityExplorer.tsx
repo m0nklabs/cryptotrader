@@ -6,6 +6,7 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import type { OpportunitySignal } from '../api/signals'
+import { StatefulPanel } from './StatefulPanel'
 
 type Props = {
   exchange?: string
@@ -124,22 +125,6 @@ export default function OpportunityExplorer({ exchange = 'bitfinex', onSelectOpp
     return 'bg-gray-500/10 border-gray-500/30'
   }
 
-  if (loading && opportunities.length === 0) {
-    return (
-      <div className="rounded border border-gray-800 bg-gray-900 p-4 text-center text-sm text-gray-400">
-        Loading opportunities...
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div className="rounded border border-red-800 bg-red-900/20 p-4 text-center text-sm text-red-400">
-        {error}
-      </div>
-    )
-  }
-
   const sortedOpportunities = filteredAndSorted()
 
   return (
@@ -168,46 +153,49 @@ export default function OpportunityExplorer({ exchange = 'bitfinex', onSelectOpp
 
       {/* Table */}
       <div className="overflow-auto rounded border border-gray-800">
-        <table className="w-full text-xs">
-          <thead className="bg-gray-900 text-gray-400">
-            <tr>
-              <th
-                className="cursor-pointer p-2 text-left hover:bg-gray-800"
-                onClick={() => handleSort('score')}
-              >
-                Score {sortKey === 'score' && (sortDirection === 'asc' ? '↑' : '↓')}
-              </th>
-              <th
-                className="cursor-pointer p-2 text-left hover:bg-gray-800"
-                onClick={() => handleSort('symbol')}
-              >
-                Symbol {sortKey === 'symbol' && (sortDirection === 'asc' ? '↑' : '↓')}
-              </th>
-              <th
-                className="cursor-pointer p-2 text-left hover:bg-gray-800"
-                onClick={() => handleSort('timeframe')}
-              >
-                Timeframe {sortKey === 'timeframe' && (sortDirection === 'asc' ? '↑' : '↓')}
-              </th>
-              <th className="p-2 text-left">Side</th>
-              <th className="p-2 text-left">Signals</th>
-              <th
-                className="cursor-pointer p-2 text-left hover:bg-gray-800"
-                onClick={() => handleSort('timestamp')}
-              >
-                Time {sortKey === 'timestamp' && (sortDirection === 'asc' ? '↑' : '↓')}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {sortedOpportunities.length === 0 ? (
+        <StatefulPanel
+          isLoading={loading && opportunities.length === 0}
+          data={opportunities}
+          error={error}
+          emptyMessage="No opportunities found"
+          filteredEmptyMessage={`No ${filter} opportunities match the current filter`}
+          filterPredicate={(item) =>
+            filter === 'ALL' || (item as OpportunitySignal).side === filter
+          }
+        >
+          <table className="w-full text-xs">
+            <thead className="bg-gray-900 text-gray-400">
               <tr>
-                <td colSpan={6} className="p-4 text-center text-gray-500">
-                  No opportunities found
-                </td>
+                <th
+                  className="cursor-pointer p-2 text-left hover:bg-gray-800"
+                  onClick={() => handleSort('score')}
+                >
+                  Score {sortKey === 'score' && (sortDirection === 'asc' ? '↑' : '↓')}
+                </th>
+                <th
+                  className="cursor-pointer p-2 text-left hover:bg-gray-800"
+                  onClick={() => handleSort('symbol')}
+                >
+                  Symbol {sortKey === 'symbol' && (sortDirection === 'asc' ? '↑' : '↓')}
+                </th>
+                <th
+                  className="cursor-pointer p-2 text-left hover:bg-gray-800"
+                  onClick={() => handleSort('timeframe')}
+                >
+                  Timeframe {sortKey === 'timeframe' && (sortDirection === 'asc' ? '↑' : '↓')}
+                </th>
+                <th className="p-2 text-left">Side</th>
+                <th className="p-2 text-left">Signals</th>
+                <th
+                  className="cursor-pointer p-2 text-left hover:bg-gray-800"
+                  onClick={() => handleSort('timestamp')}
+                >
+                  Time {sortKey === 'timestamp' && (sortDirection === 'asc' ? '↑' : '↓')}
+                </th>
               </tr>
-            ) : (
-              sortedOpportunities.map((opp) => (
+            </thead>
+            <tbody>
+              {sortedOpportunities.map((opp) => (
                 <tr
                   key={`${opp.symbol}-${opp.timeframe}-${opp.created_at}`}
                   className="cursor-pointer border-t border-gray-800 hover:bg-gray-800/50"
@@ -230,10 +218,10 @@ export default function OpportunityExplorer({ exchange = 'bitfinex', onSelectOpp
                     {new Date(opp.created_at).toLocaleTimeString()}
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+              ))}
+            </tbody>
+          </table>
+        </StatefulPanel>
       </div>
     </div>
   )
