@@ -46,7 +46,9 @@ def _fetch_wallet_balances() -> dict[str, Any]:
     api_key, api_secret = _bitfinex_credentials()
 
     if not api_key or not api_secret:
-        return {"wallets": [dict(w) for w in _MOCK_WALLETS]}
+        # Marked as mock on purpose: an operator or client must never mistake these
+        # rows for a funded account (see #491).
+        return {"source": "mock", "wallets": [dict(w) for w in _MOCK_WALLETS]}
 
     # Imported lazily: only needed (and only importable) with credentials set.
     from cex.bitfinex.api.bitfinex_client_v2 import BitfinexClient
@@ -64,7 +66,7 @@ def _fetch_wallet_balances() -> dict[str, Any]:
                 "available": wallet.get("available_balance", wallet["balance"]),
             }
         )
-    return {"wallets": out}
+    return {"source": "bitfinex", "wallets": out}
 
 
 @router.get("/balances")
