@@ -39,7 +39,10 @@ def _setting(name: str, default: str) -> str:
 def is_enabled() -> bool:
     """Throttling is on unless explicitly turned off (tests do that, in conftest)."""
     return _setting("CRYPTOTRADER_RATE_LIMIT", "on").strip().lower() not in {
-        "off", "0", "false", "no",
+        "off",
+        "0",
+        "false",
+        "no",
     }
 
 
