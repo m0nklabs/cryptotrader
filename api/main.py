@@ -19,6 +19,7 @@ Requirements:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -107,6 +108,10 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        try:
+            await _close_audit_pool()
+        except Exception:
+            logger.exception("audit pool shutdown failed")
         shutdown = getattr(ai_routes, "shutdown_ai", None)
         if shutdown is None:
             return
@@ -926,21 +931,35 @@ def _paper_order_fill_progress(order: PaperOrder) -> tuple[Decimal, Decimal, Dec
 
 
 _audit_pool: asyncpg.Pool | None = None
+_audit_pool_lock = asyncio.Lock()
 
 
 async def _get_audit_pool() -> asyncpg.Pool:
     """Pool for the order audit trail.
 
-    Same pattern as the route modules: one lazily created pool per process, fed
-    by DATABASE_URL.
+    One lazily created pool per process, fed by DATABASE_URL. Initialization is
+    serialized: two concurrent first mutations would otherwise both see ``None``,
+    create a pool each, and leak the one that loses the assignment. Released in the
+    application lifespan.
     """
     global _audit_pool
-    if _audit_pool is None:
-        database_url = os.environ.get("DATABASE_URL")
-        if not database_url:
-            raise RuntimeError("DATABASE_URL is not set")
-        _audit_pool = await asyncpg.create_pool(database_url.replace("+asyncpg", ""))
+    if _audit_pool is not None:
+        return _audit_pool
+    async with _audit_pool_lock:
+        if _audit_pool is None:
+            database_url = os.environ.get("DATABASE_URL")
+            if not database_url:
+                raise RuntimeError("DATABASE_URL is not set")
+            _audit_pool = await asyncpg.create_pool(database_url.replace("+asyncpg", ""))
     return _audit_pool
+
+
+async def _close_audit_pool() -> None:
+    """Release the audit pool on shutdown."""
+    global _audit_pool
+    if _audit_pool is not None:
+        pool, _audit_pool = _audit_pool, None
+        await pool.close()
 
 
 async def _record_mutation(actor: Actor, event_type: str, order: PaperOrder | None) -> None:
