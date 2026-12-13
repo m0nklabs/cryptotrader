@@ -95,9 +95,11 @@ chain is loopback too.**
 A third gate applies to browser requests. Any web page can submit a plain HTML form
 to `http://127.0.0.1:8000/...` without a bearer header and without a CORS preflight, so
 the socket being local says nothing about who sent it. A request that carries an
-`Origin` header from a port other than the dashboard's (`CRYPTOTRADER_DASHBOARD_PORT`,
-default `5176`) is refused even from loopback. Non-browser clients send no `Origin`
-and are unaffected.
+`Origin` header is refused even from loopback unless that **whole origin** is listed in
+`CRYPTOTRADER_DASHBOARD_ORIGINS` (default `http://127.0.0.1:5176,http://localhost:5176`).
+Compare the entire origin, never just its port: `http://evil.example:5176` is a
+different site. The comparison is a string match, so a malformed header is a
+refusal, not a parse error. Non-browser clients send no `Origin` and are unaffected.
 
 **Consequence, stated plainly:** a browser on another machine that opens the dashboard
 over the LAN can no longer place, cancel or close orders — its requests arrive through
@@ -126,3 +128,15 @@ Stated rather than hidden:
 - #426 — the unauthenticated mutation surface this closes for non-local clients.
 - #491 — `/wallet/balances` returns unmarked mock data.
 - #492 — idempotency key on `POST /orders`.
+
+## Attribution
+
+A guarded mutation records who performed it. After a successful order, cancel or
+close, the route writes an `order_audit_log` row whose `metadata` carries
+`{"actor": <name>, "credential": "key" | "loopback"}`. The table and its `metadata`
+column already existed, so this needs no migration.
+
+The write is deliberately **best effort**: the order has already executed by then, so
+a failure to audit must not report the mutation as failed. A failed write raises a
+logged error and the mutation stands — which is a weaker guarantee than an audited
+transaction, and is stated here rather than implied.

@@ -299,3 +299,84 @@ class TestEnforcementOverHttp:
 
         assert response.status_code == 403
         assert response.json()["detail"]["error"] == "scope_missing"
+
+
+class TestMutationAudit:
+    """A mutation must leave a durable record of who performed it."""
+
+    @staticmethod
+    def _order():
+        from decimal import Decimal
+
+        from core.execution.paper import PaperOrder
+
+        return PaperOrder(
+            order_id=42,
+            symbol="BTCUSD",
+            side="BUY",
+            order_type="market",
+            qty=Decimal("0.5"),
+            status="FILLED",
+            fill_price=Decimal("100"),
+        )
+
+    @pytest.mark.asyncio
+    async def test_successful_mutation_records_the_actor(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from api import main as api_main
+        from api.auth import Actor
+
+        captured = {}
+
+        class _Conn:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        class _Pool:
+            def acquire(self):
+                return _Conn()
+
+        async def _get_pool():
+            return _Pool()
+
+        async def _log(conn, **kwargs):
+            captured.update(kwargs)
+            return 1
+
+        monkeypatch.setattr(api_main, "_get_audit_pool", _get_pool)
+        monkeypatch.setattr(api_main.order_audit_log, "log_order_event", _log)
+
+        await api_main._record_mutation(
+            Actor(name="a33", scopes=frozenset({"paper:write"}), credential="key"),
+            "CREATED",
+            self._order(),
+        )
+
+        assert captured["order_id"] == "42"
+        assert captured["event_type"] == "CREATED"
+        assert captured["status"] == "FILLED"
+        assert captured["metadata"] == {"actor": "a33", "credential": "key"}
+
+    @pytest.mark.asyncio
+    async def test_a_failed_audit_write_does_not_undo_the_mutation(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from api import main as api_main
+        from api.auth import Actor
+
+        async def _get_pool():
+            raise RuntimeError("database is down")
+
+        monkeypatch.setattr(api_main, "_get_audit_pool", _get_pool)
+
+        # The order already executed; raising here would report a failure that did not happen.
+        await api_main._record_mutation(
+            Actor(name="local", scopes=frozenset(), credential="loopback"),
+            "CREATED",
+            self._order(),
+        )
+

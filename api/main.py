@@ -34,9 +34,12 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Path
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+import asyncpg
+
 from api.auth import SCOPE_PAPER_WRITE, Actor, require_scope
 from api.candle_stream import get_candle_stream_service
 from core.execution.paper import PaperExecutor, PaperOrder, PaperPosition
+from db.crud import trade_history as order_audit_log
 from core.execution.execution_orchestrator import ExecutionOrchestrator
 from core.fees.model import FeeModel
 from core.market_cap.coingecko import CoinGeckoClient
@@ -922,6 +925,59 @@ def _paper_order_fill_progress(order: PaperOrder) -> tuple[Decimal, Decimal, Dec
     return requested, filled, max(Decimal("0"), requested - filled)
 
 
+_audit_pool: asyncpg.Pool | None = None
+
+
+async def _get_audit_pool() -> asyncpg.Pool:
+    """Pool for the order audit trail.
+
+    Same pattern as the route modules: one lazily created pool per process, fed
+    by DATABASE_URL.
+    """
+    global _audit_pool
+    if _audit_pool is None:
+        database_url = os.environ.get("DATABASE_URL")
+        if not database_url:
+            raise RuntimeError("DATABASE_URL is not set")
+        _audit_pool = await asyncpg.create_pool(database_url.replace("+asyncpg", ""))
+    return _audit_pool
+
+
+async def _record_mutation(actor: Actor, event_type: str, order: PaperOrder | None) -> None:
+    """Persist who performed a mutation, next to what happened.
+
+    The actor goes into ``order_audit_log.metadata``, which already exists, so this
+    needs no migration. Best effort on purpose: the order has already executed, so a
+    failed write must not pretend it did not happen -- it logs an error and the
+    mutation stands.
+    """
+    if order is None:
+        return
+    try:
+        pool = await _get_audit_pool()
+        async with pool.acquire() as conn:
+            await order_audit_log.log_order_event(
+                conn,
+                order_id=str(order.order_id),
+                exchange="paper",
+                symbol=order.symbol,
+                side=order.side,
+                order_type=order.order_type,
+                status=order.status,
+                event_type=event_type,
+                event_time=datetime.now(timezone.utc),
+                quantity=order.qty,
+                filled_quantity=order.fill_qty,
+                limit_price=order.limit_price,
+                avg_fill_price=order.fill_price,
+                metadata={"actor": actor.name, "credential": actor.credential},
+            )
+    except Exception:
+        logger.exception(
+            "order audit write failed for %s order %s", event_type, order.order_id,
+        )
+
+
 def _order_to_response(order: PaperOrder) -> dict[str, Any]:
     """Convert a PaperOrder into the paper order contract.
 
@@ -1079,6 +1135,7 @@ async def place_order(
         trade_history = _get_trade_history()
         trade_history.add_trade(request.symbol, datetime.now(timezone.utc))
 
+        await _record_mutation(actor, "CREATED", order)
         return {"success": True, "order": _order_to_response(order)}
 
     except ValueError as e:
@@ -1183,6 +1240,7 @@ async def cancel_order(
 
     # Re-fetch order to get updated status
     order = executor.get_order(order_id)
+    await _record_mutation(actor, "CANCELLED", order)
     return {"success": True, "order": _order_to_response(order) if order else None}
 
 
@@ -1286,6 +1344,7 @@ async def close_position(
         "filled_qty": str(fill_qty),
         "remaining_qty": str(remaining_qty),
     }
+    await _record_mutation(actor, "CLOSED", order)
     return response
 
 

@@ -30,6 +30,13 @@
 - Documented in `docs/API_AUTH.md`, including the residual risk: a compromised
   local process can still write, reads remain open, and there is no inbound rate
   limit or idempotency yet.
+- A browser request from an origin other than the configured dashboard is refused
+  even from loopback: an HTML form on any page can POST to `127.0.0.1` without a
+  bearer header. `CRYPTOTRADER_DASHBOARD_ORIGINS` lists what is trusted, and the whole
+  origin is compared, not its port.
+- Successful mutations are attributed: an `order_audit_log` row records the actor in
+  its existing `metadata` column, best effort — a failed audit write logs an error
+  and does not undo an executed order.
 - Covered by `tests/test_api_auth.py`: HTTP-level checks on all three routes from a
   non-loopback client (401 without a credential, 403 with a read-only one), so a
   no-op guard cannot pass by accident.
