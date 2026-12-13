@@ -160,9 +160,7 @@ class TestRequireScope:
         assert excinfo.value.status_code == 401
         assert excinfo.value.detail["error"] == "auth_required"
 
-    def test_dashboard_origin_keeps_the_local_exemption(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_dashboard_origin_keeps_the_local_exemption(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(ENV_VAR, raising=False)
 
         actor = require_scope(SCOPE_PAPER_WRITE)(
@@ -172,9 +170,7 @@ class TestRequireScope:
 
         assert actor.credential == "loopback"
 
-    def test_another_host_on_the_dashboard_port_is_refused(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_another_host_on_the_dashboard_port_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """A port-only check lets any page served on port 5176 through."""
         monkeypatch.delenv(ENV_VAR, raising=False)
 
@@ -187,9 +183,7 @@ class TestRequireScope:
         assert excinfo.value.status_code == 401
         assert excinfo.value.detail["error"] == "auth_required"
 
-    def test_a_malformed_origin_is_refused_without_an_exception(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_malformed_origin_is_refused_without_an_exception(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """An origin the code cannot read is a refusal, not a 500."""
         monkeypatch.delenv(ENV_VAR, raising=False)
 
@@ -201,9 +195,7 @@ class TestRequireScope:
 
         assert excinfo.value.status_code == 401
 
-    def test_a_configured_dashboard_origin_is_trusted(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    def test_a_configured_dashboard_origin_is_trusted(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(ENV_VAR, raising=False)
         monkeypatch.setenv("CRYPTOTRADER_DASHBOARD_ORIGINS", "http://192.168.1.2:5176")
 
