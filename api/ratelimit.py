@@ -119,10 +119,7 @@ class TokenBucketLimiter:
         what any in-memory limiter does and is cheaper than unbounded growth.
         """
         if len(self._buckets) < self.max_buckets:
-            stale = [
-                key for key, bucket in self._buckets.items()
-                if now - bucket.updated >= self.idle_seconds
-            ]
+            stale = [key for key, bucket in self._buckets.items() if now - bucket.updated >= self.idle_seconds]
             for key in stale:
                 del self._buckets[key]
             return
