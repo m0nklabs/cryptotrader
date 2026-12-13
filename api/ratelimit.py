@@ -18,6 +18,7 @@ import math
 import os
 import threading
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Callable
 
@@ -62,6 +63,10 @@ class TokenBucketLimiter:
     so a restart forgets them and a second worker would keep its own set. That is
     stated in the docs rather than pretended away -- one API process is the current
     deployment.
+
+    The bookkeeping is built to stay cheap under attack. Expiry runs on a timer, not
+    per request, and eviction uses insertion order instead of sorting, so a flood from
+    one exhausted client cannot make every other request pay for it.
     """
 
     def __init__(
@@ -70,16 +75,38 @@ class TokenBucketLimiter:
         burst: float,
         idle_seconds: float = 60.0,
         max_buckets: int = 10_000,
+        sweep_interval: float = 5.0,
     ) -> None:
         self.per_minute = per_minute
         self.burst = burst
         self.idle_seconds = idle_seconds
         self.max_buckets = max_buckets
-        self._buckets: dict[str, _Bucket] = {}
+        self.sweep_interval = sweep_interval
+        # Insertion-ordered, so the oldest bucket is always the first entry: eviction
+        # is a pop, not a sort.
+        self._buckets: OrderedDict[str, _Bucket] = OrderedDict()
         self._lock = threading.Lock()
+        self._next_sweep = 0.0
+        self.sweeps = 0
 
     def _refill_rate(self) -> float:
         return self.per_minute / 60.0
+
+    def _sweep(self, now: float) -> None:
+        """Drop buckets that are both silent and fully replenished.
+
+        Only fully replenished ones: expiring a bucket that has *not* refilled would
+        hand its owner a full burst for having been quiet, which defeats a low
+        sustained rate with a large burst.
+        """
+        self._next_sweep = now + self.sweep_interval
+        self.sweeps += 1
+        rate = self._refill_rate()
+        for key in [key for key, bucket in self._buckets.items() if now - bucket.updated >= self.idle_seconds]:
+            bucket = self._buckets[key]
+            refilled = bucket.tokens + (now - bucket.updated) * rate
+            if refilled >= self.burst:
+                del self._buckets[key]
 
     def allow(self, key: str) -> tuple[bool, float]:
         """Consume one token for ``key``.
@@ -90,16 +117,22 @@ class TokenBucketLimiter:
         """
         now = time.monotonic()
         with self._lock:
+            if now >= self._next_sweep:
+                self._sweep(now)
+
             bucket = self._buckets.get(key)
             if bucket is None:
                 bucket = _Bucket(tokens=self.burst, updated=now)
                 self._buckets[key] = bucket
+                # Capacity is only enforced when a *new* identity appears; an existing
+                # caller is never evicted to make room for a flood of new ones.
+                while len(self._buckets) > self.max_buckets:
+                    self._buckets.popitem(last=False)
             else:
                 elapsed = max(0.0, now - bucket.updated)
                 bucket.tokens = min(self.burst, bucket.tokens + elapsed * self._refill_rate())
                 bucket.updated = now
-
-            self._expire_idle(now)
+                self._buckets.move_to_end(key)
 
             if bucket.tokens >= 1.0:
                 bucket.tokens -= 1.0
@@ -109,30 +142,12 @@ class TokenBucketLimiter:
             rate = self._refill_rate()
             return False, (missing / rate) if rate > 0 else 60.0
 
-    def _expire_idle(self, now: float) -> None:
-        """Drop buckets nobody has touched recently, then enforce the cap.
-
-        Without this a caller rotating identities -- a new address, a new forwarded
-        header -- would grow this dict forever, and in a limiter that is a memory
-        leak with extra steps. An expired bucket is one whose owner has been silent
-        for ``idle_seconds``: dropping it hands that owner a full burst, which is
-        what any in-memory limiter does and is cheaper than unbounded growth.
-        """
-        if len(self._buckets) < self.max_buckets:
-            stale = [key for key, bucket in self._buckets.items() if now - bucket.updated >= self.idle_seconds]
-            for key in stale:
-                del self._buckets[key]
-            return
-
-        # Over the cap: drop the stalest buckets until we are back under it.
-        order = sorted(self._buckets.items(), key=lambda item: item[1].updated)
-        for key, _ in order[: len(self._buckets) - self.max_buckets + 1]:
-            del self._buckets[key]
-
     def reset(self) -> None:
         """Drop every bucket (used by tests)."""
         with self._lock:
             self._buckets.clear()
+            self._next_sweep = 0.0
+            self.sweeps = 0
 
 
 _read_limiter: TokenBucketLimiter | None = None
@@ -191,9 +206,12 @@ def identity(request: Request) -> str:
     if host in _LOOPBACK:
         forwarded = request.headers.get("x-forwarded-for")
         if forwarded:
-            first = forwarded.split(",")[0].strip()
-            if first:
-                return f"ip:{first}"
+            hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
+            if hops:
+                # http-proxy *appends* the socket address to whatever it received,
+                # so the last hop is the one the proxy vouches for. The first entry
+                # is caller-supplied and rotating it would buy a fresh bucket.
+                return f"ip:{hops[-1]}"
     return f"ip:{host}"
 
 

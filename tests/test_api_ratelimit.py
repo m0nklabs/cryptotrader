@@ -84,19 +84,58 @@ class TestTokenBucket:
         clock[0] = 1.5
         assert limiter.allow("a")[0] is True
 
-    def test_idle_buckets_are_dropped(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_a_replenished_idle_bucket_is_dropped(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
         clock = [0.0]
         monkeypatch.setattr("api.ratelimit.time.monotonic", lambda: clock[0])
 
-        limiter = TokenBucketLimiter(per_minute=60, burst=1, idle_seconds=60)
+        limiter = TokenBucketLimiter(per_minute=60, burst=1, idle_seconds=60, sweep_interval=0)
         limiter.allow("a")
-        assert limiter.allow("a")[0] is False
 
-        # A silent caller must not accumulate state: after the idle window its bucket
-        # is gone, and its allowance is back because that is what a fresh bucket means.
         clock[0] = 120.0
         limiter.allow("b")
+
         assert "a" not in limiter._buckets
+
+    def test_an_unrefilled_idle_bucket_survives(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Expiring it would hand its owner a full burst for staying quiet.
+
+        With a low sustained rate and a large burst that is a bypass: exhaust the
+        burst, wait out the idle window, and get the whole burst back instead of the
+        one token the rate allowed.
+        """
+        clock = [0.0]
+        monkeypatch.setattr("api.ratelimit.time.monotonic", lambda: clock[0])
+
+        limiter = TokenBucketLimiter(per_minute=1, burst=10, idle_seconds=60, sweep_interval=0)
+        for _ in range(10):
+            assert limiter.allow("x")[0] is True
+        assert limiter.allow("x")[0] is False
+
+        clock[0] = 61.0
+        limiter.allow("someone-else")
+
+        assert "x" in limiter._buckets
+        # One token a minute means one request, not ten.
+        assert limiter.allow("x")[0] is True
+        assert limiter.allow("x")[0] is False
+
+    def test_expiry_is_not_run_on_every_request(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A per-request sweep would make one flood slow down every caller."""
+        clock = [0.0]
+        monkeypatch.setattr("api.ratelimit.time.monotonic", lambda: clock[0])
+
+        limiter = TokenBucketLimiter(per_minute=600, burst=5, sweep_interval=5)
+        for index in range(50):
+            clock[0] = index * 0.001
+            limiter.allow("same-caller")
+
+        assert limiter.sweeps == 1
 
     def test_the_map_is_capped(self, monkeypatch: pytest.MonkeyPatch) -> None:
         clock = [0.0]
@@ -179,3 +218,13 @@ class TestIdentity:
     def test_the_local_proxy_can_speak_for_the_client(self) -> None:
         request = self._request({"X-Forwarded-For": "203.0.113.5, 127.0.0.1"}, host="127.0.0.1")
         assert identity(request) == "ip:203.0.113.5"
+
+    def test_an_attacker_supplied_first_hop_is_ignored(self) -> None:
+        """http-proxy appends the real address, so the first entry is the caller's.
+
+        Rotating it must not move the caller into a new bucket.
+        """
+        first = self._request({"X-Forwarded-For": "10.0.0.1, 203.0.113.9"}, host="127.0.0.1")
+        second = self._request({"X-Forwarded-For": "10.0.0.2, 203.0.113.9"}, host="127.0.0.1")
+
+        assert identity(first) == identity(second) == "ip:203.0.113.9"

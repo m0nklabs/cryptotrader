@@ -12,8 +12,12 @@
   prefix is caller-controlled, so rotating fake keys would buy a fresh bucket per
   request. `X-Forwarded-For` is read only when the request comes from the local proxy.
   `/health`, `/healthz`, `/ws` and the documentation paths are never throttled.
-- Bucket state is bounded: idle identities expire after 60 s and the map is capped at
-  10 000, so rotating addresses cannot grow memory without limit.
+- Bucket state is bounded: identities that are silent for 60 s **and** fully
+  replenished expire, and the map is capped at 10 000, so rotating addresses cannot
+  grow memory without limit. Expiry runs on a timer rather than per request, so a
+  flood cannot make every other caller pay for the sweep.
+- Behind the local proxy the **last** forwarded hop is used, because the proxy appends
+  it; the first entry is caller-supplied and rotating it would buy a fresh bucket.
 - Settings, the refusal contract and the limitations (in-memory, per-process) are in
   `docs/RATE_LIMITING.md`. The test suite runs with throttling off so a long run does
   not refuse its own requests.

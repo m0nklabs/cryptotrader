@@ -38,13 +38,26 @@ rotate it per request and never be limited.
 
 ```
 direct client   -> ip:<socket address>        X-Forwarded-For ignored
-via local proxy -> ip:<first forwarded hop>   the proxy appended the real client
+via local proxy -> ip:<last forwarded hop>    the hop the proxy itself appended
 ```
 
-**State is bounded.** A bucket nobody has touched for `idle_seconds` (60) is dropped
-and the map is capped at 10 000 identities, oldest first when over. A limiter that
-keeps a bucket per identity forever is a memory leak with extra steps — rotating
-addresses is cheap, and it must not cost the server memory.
+The **last** hop, not the first: `http-proxy` appends the socket address to whatever
+header it received, so the first entry is caller-supplied. Rotating it would give a
+fresh bucket per request — the same bypass as rotating keys, one header over.
+
+**State is bounded.** A bucket that is both silent for `idle_seconds` (60) and fully
+replenished is dropped, and the map is capped at 10 000 identities, evicting the
+oldest insertion when a *new* identity appears. A limiter that keeps a bucket per
+identity forever is a memory leak with extra steps.
+
+Only fully replenished buckets expire. Dropping a half-empty one would hand its owner
+a full burst for having been quiet, which with a low sustained rate and a large burst
+is exactly the bypass the rate exists to prevent.
+
+**Bookkeeping cost is bounded too.** Expiry runs on a timer (`sweep_interval`, 5 s),
+never per request, and capacity is enforced on insertion using insertion order rather
+than a sort — otherwise a flood from one exhausted client would make every other
+request pay for scanning and sorting the whole map.
 
 **Never throttled:** `/health`, `/healthz`, `/ws`, `/docs`, `/redoc`, `/openapi.json`.
 A liveness probe that receives a 429 reports the wrong thing.
