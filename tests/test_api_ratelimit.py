@@ -157,7 +157,9 @@ class TestSettings:
 
     @pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "0", "-5", "abc", ""])
     def test_invalid_rates_fall_back_to_the_default(
-        self, monkeypatch: pytest.MonkeyPatch, raw: str,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        raw: str,
     ) -> None:
         from api.ratelimit import _positive_number
 
@@ -166,16 +168,22 @@ class TestSettings:
         assert _positive_number("CRYPTOTRADER_RATE_LIMIT_READ_PER_MIN", 600.0) == 600.0
 
     def test_a_burst_below_one_falls_back(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A burst under one token refuses every request outright."""
         from api.ratelimit import _positive_number
 
         monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_READ_BURST", "0.5")
 
-        assert _positive_number(
-            "CRYPTOTRADER_RATE_LIMIT_READ_BURST", 120.0, minimum=1.0,
-        ) == 120.0
+        assert (
+            _positive_number(
+                "CRYPTOTRADER_RATE_LIMIT_READ_BURST",
+                120.0,
+                minimum=1.0,
+            )
+            == 120.0
+        )
 
     def test_a_valid_override_is_used(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from api.ratelimit import _positive_number
