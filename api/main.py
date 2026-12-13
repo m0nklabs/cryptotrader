@@ -993,7 +993,9 @@ async def _record_mutation(actor: Actor, event_type: str, order: PaperOrder | No
             )
     except Exception:
         logger.exception(
-            "order audit write failed for %s order %s", event_type, order.order_id,
+            "order audit write failed for %s order %s",
+            event_type,
+            order.order_id,
         )
 
 
