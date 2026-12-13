@@ -932,15 +932,23 @@ def _paper_order_fill_progress(order: PaperOrder) -> tuple[Decimal, Decimal, Dec
 
 _audit_pool: asyncpg.Pool | None = None
 _audit_pool_lock = asyncio.Lock()
+# The audit write must never be able to hold a mutation open. A database that
+# accepts the socket but never answers would otherwise stall the request, and a
+# test suite would stall with it (measured on this branch: a CI job sat for six
+# hours with no output).
+AUDIT_CONNECT_TIMEOUT_SECONDS = 5.0
+AUDIT_WRITE_TIMEOUT_SECONDS = 5.0
+AUDIT_RETRY_AFTER_SECONDS = 30.0
+_audit_unavailable_until = 0.0
 
 
 async def _get_audit_pool() -> asyncpg.Pool:
     """Pool for the order audit trail.
 
     One lazily created pool per process, fed by DATABASE_URL. Initialization is
-    serialized: two concurrent first mutations would otherwise both see ``None``,
-    create a pool each, and leak the one that loses the assignment. Released in the
-    application lifespan.
+    serialized so two concurrent first mutations cannot create two pools and leak
+    one. Creation is bounded by a timeout: asyncpg happily waits forever on a
+    database that never answers, and a mutation must not.
     """
     global _audit_pool
     if _audit_pool is not None:
@@ -950,7 +958,13 @@ async def _get_audit_pool() -> asyncpg.Pool:
             database_url = os.environ.get("DATABASE_URL")
             if not database_url:
                 raise RuntimeError("DATABASE_URL is not set")
-            _audit_pool = await asyncpg.create_pool(database_url.replace("+asyncpg", ""))
+            _audit_pool = await asyncio.wait_for(
+                asyncpg.create_pool(
+                    database_url.replace("+asyncpg", ""),
+                    timeout=AUDIT_CONNECT_TIMEOUT_SECONDS,
+                ),
+                timeout=AUDIT_CONNECT_TIMEOUT_SECONDS * 2,
+            )
     return _audit_pool
 
 
@@ -967,12 +981,21 @@ async def _record_mutation(actor: Actor, event_type: str, order: PaperOrder | No
 
     The actor goes into ``order_audit_log.metadata``, which already exists, so this
     needs no migration. Best effort on purpose: the order has already executed, so a
-    failed write must not pretend it did not happen -- it logs an error and the
-    mutation stands.
+    failed write must not pretend it did not happen -- it logs and the mutation stands.
+
+    Bounded on purpose too. Every step is under a timeout, and after a failure the
+    audit path backs off for ``AUDIT_RETRY_AFTER_SECONDS`` instead of making every
+    subsequent mutation pay for another connection attempt. Without both, an
+    unreachable database turns a paper order into a hung request.
     """
+    global _audit_unavailable_until
     if order is None:
         return
-    try:
+    now = time.monotonic()
+    if now < _audit_unavailable_until:
+        return
+
+    async def _write() -> None:
         pool = await _get_audit_pool()
         async with pool.acquire() as conn:
             await order_audit_log.log_order_event(
@@ -991,11 +1014,14 @@ async def _record_mutation(actor: Actor, event_type: str, order: PaperOrder | No
                 avg_fill_price=order.fill_price,
                 metadata={"actor": actor.name, "credential": actor.credential},
             )
+
+    try:
+        await asyncio.wait_for(_write(), timeout=AUDIT_WRITE_TIMEOUT_SECONDS)
     except Exception:
+        _audit_unavailable_until = time.monotonic() + AUDIT_RETRY_AFTER_SECONDS
         logger.exception(
-            "order audit write failed for %s order %s",
-            event_type,
-            order.order_id,
+            "order audit write failed for %s order %s; retrying in %ss",
+            event_type, order.order_id, AUDIT_RETRY_AFTER_SECONDS,
         )
 
 

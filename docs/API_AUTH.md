@@ -140,3 +140,10 @@ The write is deliberately **best effort**: the order has already executed by the
 a failure to audit must not report the mutation as failed. A failed write raises a
 logged error and the mutation stands — which is a weaker guarantee than an audited
 transaction, and is stated here rather than implied.
+
+It is also **bounded**. Every step runs under a timeout (`AUDIT_CONNECT_TIMEOUT_SECONDS`,
+`AUDIT_WRITE_TIMEOUT_SECONDS`), and after a failure the audit path stays quiet for
+`AUDIT_RETRY_AFTER_SECONDS` instead of making every following mutation pay for another
+connection attempt. Both constants exist because their absence is not theoretical: a
+database that accepted no connection left a CI job sitting for six hours, and the
+suite hung with it.

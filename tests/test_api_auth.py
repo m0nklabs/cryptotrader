@@ -417,3 +417,75 @@ class TestMutationAudit:
             "CREATED",
             self._order(),
         )
+
+class TestAuditIsBounded:
+    """The audit write must never hold a mutation open.
+
+    Measured on this branch: a CI job sat for six hours with no output because
+    ``asyncpg.create_pool`` waited on a database that never answered.
+    """
+
+    @staticmethod
+    def _order():
+        from decimal import Decimal
+
+        from core.execution.paper import PaperOrder
+
+        return PaperOrder(
+            order_id=7, symbol="BTCUSD", side="BUY", order_type="market",
+            qty=Decimal("1"), status="FILLED", fill_price=Decimal("100"),
+        )
+
+    @pytest.mark.asyncio
+    async def test_a_hanging_database_does_not_hold_the_mutation(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        import asyncio
+
+        from api import main as api_main
+        from api.auth import Actor
+
+        async def _hang():
+            await asyncio.sleep(3600)
+            raise AssertionError("the timeout should have fired first")
+
+        monkeypatch.setattr(api_main, "_get_audit_pool", _hang)
+        monkeypatch.setattr(api_main, "AUDIT_WRITE_TIMEOUT_SECONDS", 0.05)
+        monkeypatch.setattr(api_main, "_audit_unavailable_until", 0.0)
+
+        started = asyncio.get_running_loop().time()
+        await api_main._record_mutation(
+            Actor(name="local", scopes=frozenset(), credential="loopback"),
+            "CREATED",
+            self._order(),
+        )
+        elapsed = asyncio.get_running_loop().time() - started
+
+        assert elapsed < 2.0
+
+    @pytest.mark.asyncio
+    async def test_a_failure_backs_off_instead_of_retrying_per_request(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from api import main as api_main
+        from api.auth import Actor
+
+        attempts = []
+
+        async def _fail():
+            attempts.append(1)
+            raise RuntimeError("database is down")
+
+        monkeypatch.setattr(api_main, "_get_audit_pool", _fail)
+        monkeypatch.setattr(api_main, "AUDIT_WRITE_TIMEOUT_SECONDS", 0.05)
+        monkeypatch.setattr(api_main, "AUDIT_RETRY_AFTER_SECONDS", 30.0)
+        monkeypatch.setattr(api_main, "_audit_unavailable_until", 0.0)
+
+        actor = Actor(name="local", scopes=frozenset(), credential="loopback")
+        await api_main._record_mutation(actor, "CREATED", self._order())
+        await api_main._record_mutation(actor, "CREATED", self._order())
+        await api_main._record_mutation(actor, "CREATED", self._order())
+
+        # One attempt, then silence: a down database must not be probed per mutation.
+        assert len(attempts) == 1
+
