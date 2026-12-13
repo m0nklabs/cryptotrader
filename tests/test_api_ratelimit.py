@@ -85,7 +85,8 @@ class TestTokenBucket:
         assert limiter.allow("a")[0] is True
 
     def test_a_replenished_idle_bucket_is_dropped(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         clock = [0.0]
         monkeypatch.setattr("api.ratelimit.time.monotonic", lambda: clock[0])
@@ -99,7 +100,8 @@ class TestTokenBucket:
         assert "a" not in limiter._buckets
 
     def test_an_unrefilled_idle_bucket_survives(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Expiring it would hand its owner a full burst for staying quiet.
 
@@ -124,7 +126,8 @@ class TestTokenBucket:
         assert limiter.allow("x")[0] is False
 
     def test_expiry_is_not_run_on_every_request(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A per-request sweep would make one flood slow down every caller."""
         clock = [0.0]
