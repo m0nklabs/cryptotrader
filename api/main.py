@@ -1021,7 +1021,9 @@ async def _record_mutation(actor: Actor, event_type: str, order: PaperOrder | No
         _audit_unavailable_until = time.monotonic() + AUDIT_RETRY_AFTER_SECONDS
         logger.exception(
             "order audit write failed for %s order %s; retrying in %ss",
-            event_type, order.order_id, AUDIT_RETRY_AFTER_SECONDS,
+            event_type,
+            order.order_id,
+            AUDIT_RETRY_AFTER_SECONDS,
         )
 
 
