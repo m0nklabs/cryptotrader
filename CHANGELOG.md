@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-13
+### Inbound requests are throttled (#496)
+- `api/ratelimit.py` puts a token bucket in front of every route: `600` reads and
+  `60` writes per minute per identity by default, with an explicit burst allowance.
+  Before this, nothing limited inbound requests on a socket bound to `0.0.0.0`, so a
+  looping client could fill `paper_orders` without ever being refused.
+- Refusals are `429` with `Retry-After` and the same structured body as the
+  authentication refusals: `{"error": "rate_limited", "retryable": true}`.
+- Identity is the presented key's public prefix, or the client address when no key is
+  sent, so two consumers never share a bucket. `/health`, `/healthz`, `/ws` and the
+  documentation paths are never throttled.
+- Settings, the refusal contract and the limitations (in-memory, per-process) are in
+  `docs/RATE_LIMITING.md`. The test suite runs with throttling off so a long run does
+  not refuse its own requests.
+
 ## 2026-12-12
 ### The wallet card tells the truth about its source (#491)
 - `GET /wallet/balances` now returns `"source": "mock" | "bitfinex"` next to

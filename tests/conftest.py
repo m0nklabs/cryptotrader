@@ -3,12 +3,25 @@
 Provides common test data, mocks, and utilities used across multiple test files.
 """
 
+import os
 from datetime import datetime, timezone
 from decimal import Decimal
 
 import pytest
 
 from core.types import Candle
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _throttling_off_for_the_suite():
+    """Disable inbound throttling for the suite.
+
+    Every test shares one process and, through TestClient, one client address, so a
+    rate limit would start refusing requests partway through the run and fail tests
+    for reasons unrelated to what they check. tests/test_api_ratelimit.py turns it
+    back on for the cases that test the limiter itself.
+    """
+    os.environ["CRYPTOTRADER_RATE_LIMIT"] = "off"
 
 
 @pytest.fixture

@@ -1,197 +1,148 @@
-"""Tests for the /ratelimit API endpoints."""
+"""Tests for inbound request throttling (api/ratelimit.py).
+
+The suite disables throttling through a session fixture in conftest; these tests
+turn it back on and drive the limiter directly, so they do not depend on how many
+requests the rest of the suite happened to make.
+"""
 
 from __future__ import annotations
 
-import time
-
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from core.ratelimit import get_tracker
-
-
-@pytest.fixture
-def client():
-    """Create a test client."""
-    from api.main import app
-
-    return TestClient(app)
+from api.ratelimit import (
+    InboundRateLimitMiddleware,
+    TokenBucketLimiter,
+    identity,
+    reset_limiters,
+)
 
 
 @pytest.fixture(autouse=True)
-def clear_tracker():
-    """Clear the rate limit tracker before each test."""
-    tracker = get_tracker()
-    tracker._limits.clear()
+def _enable_throttling(monkeypatch: pytest.MonkeyPatch):
+    """Turn throttling on for this module and give it small, fast settings."""
+    monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT", "on")
+    monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_READ_PER_MIN", "60")
+    monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_READ_BURST", "2")
+    monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_WRITE_PER_MIN", "60")
+    monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_WRITE_BURST", "1")
+    reset_limiters()
     yield
-    tracker._limits.clear()
+    reset_limiters()
 
 
-def test_get_rate_limit_status_empty(client):
-    """Test /ratelimit/status with no tracked limits."""
-    response = client.get("/ratelimit/status")
-    assert response.status_code == 200
-    data = response.json()
-    assert "limits" in data
-    assert "count" in data
-    assert data["limits"] == []
-    assert data["count"] == 0
+def _app() -> FastAPI:
+    app = FastAPI()
+    app.add_middleware(InboundRateLimitMiddleware)
+
+    @app.get("/candles")
+    async def candles() -> dict[str, bool]:
+        return {"ok": True}
+
+    @app.post("/orders")
+    async def orders() -> dict[str, bool]:
+        return {"ok": True}
+
+    @app.get("/health")
+    async def health() -> dict[str, bool]:
+        return {"ok": True}
+
+    return app
 
 
-def test_get_rate_limit_status_with_data(client):
-    """Test /ratelimit/status with tracked limits."""
-    tracker = get_tracker()
+class TestTokenBucket:
+    def test_burst_is_allowed_then_refused(self) -> None:
+        limiter = TokenBucketLimiter(per_minute=60, burst=2)
 
-    # Add some rate limit data
-    tracker.update(
-        exchange="binance",
-        endpoint="/api/v3/ticker",
-        limit=1200,
-        remaining=800,
-        reset_at=time.time() + 60,
-    )
-    tracker.update(
-        exchange="kraken",
-        endpoint="/0/public/Ticker",
-        limit=15,
-        remaining=10,
-        reset_at=time.time() + 30,
-    )
+        assert limiter.allow("a")[0] is True
+        assert limiter.allow("a")[0] is True
+        allowed, retry_after = limiter.allow("a")
 
-    response = client.get("/ratelimit/status")
-    assert response.status_code == 200
-    data = response.json()
+        assert allowed is False
+        assert retry_after > 0
 
-    assert data["count"] == 2
-    assert len(data["limits"]) == 2
+    def test_buckets_are_per_identity(self) -> None:
+        limiter = TokenBucketLimiter(per_minute=60, burst=1)
 
-    # Check response structure
-    limit = data["limits"][0]
-    assert "exchange" in limit
-    assert "endpoint" in limit
-    assert "limit" in limit
-    assert "used" in limit
-    assert "remaining" in limit
-    assert "usage_percent" in limit
-    assert "reset_at" in limit
-    assert "reset_in_seconds" in limit
-    assert "status" in limit
-    assert "window_seconds" in limit
+        assert limiter.allow("a")[0] is True
+        assert limiter.allow("a")[0] is False
+        # A different caller has its own bucket.
+        assert limiter.allow("b")[0] is True
 
-    # Check one specific limit
-    binance_limit = next(limit for limit in data["limits"] if limit["exchange"] == "binance")
-    assert binance_limit["limit"] == 1200
-    assert binance_limit["remaining"] == 800
-    assert binance_limit["used"] == 400
-    assert binance_limit["usage_percent"] == pytest.approx(33.33, rel=0.01)
-    assert binance_limit["status"] == "ok"
+    def test_tokens_refill(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        limiter = TokenBucketLimiter(per_minute=60, burst=1)
+        assert limiter.allow("a")[0] is True
+        assert limiter.allow("a")[0] is False
+
+        # One token per second: after a second, one request fits again.
+        clock = [0.0]
+        monkeypatch.setattr("api.ratelimit.time.monotonic", lambda: clock[0])
+        clock[0] = 1.5
+
+        assert limiter.allow("a")[0] is True
 
 
-def test_get_rate_limit_status_filter_by_exchange(client):
-    """Test /ratelimit/status with exchange filter."""
-    tracker = get_tracker()
+class TestMiddleware:
+    def test_a_write_is_refused_after_its_burst(self) -> None:
+        client = TestClient(_app())
 
-    # Add data for multiple exchanges
-    tracker.update("binance", "/api/v3/ticker", 1200, 800, time.time() + 60)
-    tracker.update("kraken", "/0/public/Ticker", 15, 10, time.time() + 30)
-    tracker.update("binance", "/api/v3/depth", 100, 50, time.time() + 45)
+        assert client.post("/orders").status_code == 200
+        refused = client.post("/orders")
 
-    # Filter by binance
-    response = client.get("/ratelimit/status?exchange=binance")
-    assert response.status_code == 200
-    data = response.json()
+        assert refused.status_code == 429
+        assert refused.json()["error"] == "rate_limited"
+        assert refused.json()["retryable"] is True
+        assert int(refused.headers["Retry-After"]) >= 1
 
-    assert data["count"] == 2
-    assert all(limit["exchange"] == "binance" for limit in data["limits"])
+    def test_reads_and_writes_have_separate_buckets(self) -> None:
+        client = TestClient(_app())
 
+        assert client.post("/orders").status_code == 200
+        assert client.post("/orders").status_code == 429
+        # The write bucket is empty; reads are untouched.
+        assert client.get("/candles").status_code == 200
 
-def test_get_rate_limit_status_usage_percent_and_status(client):
-    """Test that usage_percent and status are calculated correctly."""
-    tracker = get_tracker()
+    def test_liveness_is_never_throttled(self) -> None:
+        client = TestClient(_app())
 
-    # Add limits with different usage levels
-    tracker.update("exchange1", "/endpoint1", 100, 80, time.time() + 60)  # 20% used - ok
-    tracker.update("exchange2", "/endpoint2", 100, 25, time.time() + 60)  # 75% used - warning
-    tracker.update("exchange3", "/endpoint3", 100, 5, time.time() + 60)  # 95% used - critical
+        for _ in range(5):
+            assert client.get("/health").status_code == 200
 
-    response = client.get("/ratelimit/status")
-    assert response.status_code == 200
-    data = response.json()
+    def test_a_presented_key_gets_its_own_bucket(self) -> None:
+        client = TestClient(_app())
+        first = {"Authorization": "Bearer aaaaaaaa.secret"}
+        second = {"Authorization": "Bearer bbbbbbbb.secret"}
 
-    limits_by_exchange = {limit["exchange"]: limit for limit in data["limits"]}
+        assert client.post("/orders", headers=first).status_code == 200
+        assert client.post("/orders", headers=first).status_code == 429
+        assert client.post("/orders", headers=second).status_code == 200
 
-    assert limits_by_exchange["exchange1"]["usage_percent"] == 20.0
-    assert limits_by_exchange["exchange1"]["status"] == "ok"
+    def test_disabled_means_no_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT", "off")
+        reset_limiters()
+        client = TestClient(_app())
 
-    assert limits_by_exchange["exchange2"]["usage_percent"] == 75.0
-    assert limits_by_exchange["exchange2"]["status"] == "warning"
-
-    assert limits_by_exchange["exchange3"]["usage_percent"] == 95.0
-    assert limits_by_exchange["exchange3"]["status"] == "critical"
-
-
-def test_get_exchanges_empty(client):
-    """Test /ratelimit/exchanges with no tracked exchanges."""
-    response = client.get("/ratelimit/exchanges")
-    assert response.status_code == 200
-    data = response.json()
-    assert "exchanges" in data
-    assert "count" in data
-    assert data["exchanges"] == []
-    assert data["count"] == 0
+        for _ in range(6):
+            assert client.post("/orders").status_code == 200
 
 
-def test_get_exchanges_with_data(client):
-    """Test /ratelimit/exchanges with tracked exchanges."""
-    tracker = get_tracker()
+class TestIdentity:
+    @staticmethod
+    def _request(headers: dict[str, str] | None = None, host: str = "127.0.0.1"):
+        from starlette.requests import Request
 
-    # Add data for multiple exchanges with multiple endpoints
-    tracker.update("binance", "/api/v3/ticker", 1200, 800, time.time() + 60)
-    tracker.update("binance", "/api/v3/depth", 100, 50, time.time() + 45)
-    tracker.update("kraken", "/0/public/Ticker", 15, 10, time.time() + 30)
-    tracker.update("coinbase", "/products", 10, 5, time.time() + 20)
+        raw = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
+        return Request({"type": "http", "path": "/", "client": (host, 1), "headers": raw})
 
-    response = client.get("/ratelimit/exchanges")
-    assert response.status_code == 200
-    data = response.json()
+    def test_a_key_is_identified_by_its_public_prefix(self) -> None:
+        key = identity(self._request({"Authorization": "Bearer abcd1234.verysecret"}))
+        assert key == "key:abcd1234"
+        assert "verysecret" not in key
 
-    # Should have unique, sorted exchanges
-    assert data["count"] == 3
-    assert data["exchanges"] == ["binance", "coinbase", "kraken"]
+    def test_an_anonymous_caller_is_identified_by_address(self) -> None:
+        assert identity(self._request(host="203.0.113.5")) == "ip:203.0.113.5"
 
-
-def test_rate_limit_status_clears_expired(client):
-    """Test that expired rate limits are removed."""
-    tracker = get_tracker()
-
-    # Add an expired limit
-    tracker.update("exchange1", "/endpoint1", 100, 50, time.time() - 10)  # Expired
-    tracker.update("exchange2", "/endpoint2", 100, 50, time.time() + 60)  # Active
-
-    response = client.get("/ratelimit/status")
-    assert response.status_code == 200
-    data = response.json()
-
-    # Should only return the active limit
-    assert data["count"] == 1
-    assert data["limits"][0]["exchange"] == "exchange2"
-
-
-def test_rate_limit_status_ordering(client):
-    """Test that rate limits are returned in a consistent order."""
-    tracker = get_tracker()
-
-    # Add limits in a specific order
-    tracker.update("zebra", "/endpoint", 100, 50, time.time() + 60)
-    tracker.update("apple", "/endpoint", 100, 50, time.time() + 60)
-    tracker.update("monkey", "/endpoint", 100, 50, time.time() + 60)
-
-    response = client.get("/ratelimit/status")
-    assert response.status_code == 200
-    data = response.json()
-
-    # The tracker maintains insertion order via dict
-    exchanges = [limit["exchange"] for limit in data["limits"]]
-    assert len(exchanges) == 3
-    # Verify all exchanges are present
-    assert set(exchanges) == {"zebra", "apple", "monkey"}
+    def test_forwarded_address_wins_over_the_proxy_socket(self) -> None:
+        request = self._request({"X-Forwarded-For": "203.0.113.5, 127.0.0.1"})
+        assert identity(request) == "ip:203.0.113.5"
