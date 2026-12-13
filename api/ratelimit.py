@@ -5,10 +5,11 @@ responses. This module answers a different question: may this request proceed at
 all? Until it existed nothing did -- the API accepted requests as fast as the event
 loop allowed, on a socket bound to 0.0.0.0, with reads unauthenticated.
 
-The policy is a token bucket per identity, where the identity is the presented
-credential's public prefix when a key is sent and the client address otherwise.
-Writes get their own, tighter bucket: a looping retry with a valid key is the case
-that writes rows, so it must be the case with the smallest ceiling.
+The policy is a token bucket per client address. Writes get their own, tighter
+bucket: a looping write is the case that persists rows, so it must be the case with
+the smallest ceiling. Counting per credential is deliberately not done here -- a key
+prefix is caller-controlled until someone validates it, and an unvalidated bucket
+key is a bypass, not a limit.
 """
 
 from __future__ import annotations
@@ -63,9 +64,17 @@ class TokenBucketLimiter:
     deployment.
     """
 
-    def __init__(self, per_minute: float, burst: float) -> None:
+    def __init__(
+        self,
+        per_minute: float,
+        burst: float,
+        idle_seconds: float = 60.0,
+        max_buckets: int = 10_000,
+    ) -> None:
         self.per_minute = per_minute
         self.burst = burst
+        self.idle_seconds = idle_seconds
+        self.max_buckets = max_buckets
         self._buckets: dict[str, _Bucket] = {}
         self._lock = threading.Lock()
 
@@ -90,6 +99,8 @@ class TokenBucketLimiter:
                 bucket.tokens = min(self.burst, bucket.tokens + elapsed * self._refill_rate())
                 bucket.updated = now
 
+            self._expire_idle(now)
+
             if bucket.tokens >= 1.0:
                 bucket.tokens -= 1.0
                 return True, 0.0
@@ -97,6 +108,29 @@ class TokenBucketLimiter:
             missing = 1.0 - bucket.tokens
             rate = self._refill_rate()
             return False, (missing / rate) if rate > 0 else 60.0
+
+    def _expire_idle(self, now: float) -> None:
+        """Drop buckets nobody has touched recently, then enforce the cap.
+
+        Without this a caller rotating identities -- a new address, a new forwarded
+        header -- would grow this dict forever, and in a limiter that is a memory
+        leak with extra steps. An expired bucket is one whose owner has been silent
+        for ``idle_seconds``: dropping it hands that owner a full burst, which is
+        what any in-memory limiter does and is cheaper than unbounded growth.
+        """
+        if len(self._buckets) < self.max_buckets:
+            stale = [
+                key for key, bucket in self._buckets.items()
+                if now - bucket.updated >= self.idle_seconds
+            ]
+            for key in stale:
+                del self._buckets[key]
+            return
+
+        # Over the cap: drop the stalest buckets until we are back under it.
+        order = sorted(self._buckets.items(), key=lambda item: item[1].updated)
+        for key, _ in order[: len(self._buckets) - self.max_buckets + 1]:
+            del self._buckets[key]
 
     def reset(self) -> None:
         """Drop every bucket (used by tests)."""
@@ -135,24 +169,35 @@ def reset_limiters() -> None:
         _write_limiter = None
 
 
+_LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost", "::ffff:127.0.0.1"})
+
+
 def identity(request: Request) -> str:
     """Who to count this request against.
 
-    The public prefix of a presented key, so two consumers with different keys get
-    separate buckets; otherwise the client address. The prefix is already public --
-    it is the half of the key that identifies it -- so nothing secret is stored here.
+    The client address, deliberately -- not the presented credential.
+
+    A key prefix would be caller-controlled: a client that sends a different
+    ``Authorization: Bearer <random>.x`` on every request would receive a fresh
+    burst each time and never be limited. Validating the credential here would
+    duplicate the authentication path and, on this branch, there is nothing to
+    validate against yet; splitting buckets per key belongs with the auth change
+    that introduces keys.
+
+    ``X-Forwarded-For`` is only read when the request *arrives from the local
+    proxy*, matching the trust rule the authentication path uses. Read
+    unconditionally it is simply another caller-controlled header: a direct client
+    could rotate it per request and get a fresh bucket each time.
     """
-    authorization = request.headers.get("authorization") or ""
-    scheme, _, value = authorization.partition(" ")
-    if scheme.lower() == "bearer" and "." in value:
-        return f"key:{value.split('.', 1)[0]}"
-    used = request.headers.get("x-forwarded-for")
-    if used:
-        first = used.split(",")[0].strip()
-        if first:
-            return f"ip:{first}"
     client = getattr(request, "client", None)
-    return f"ip:{getattr(client, 'host', 'unknown')}"
+    host = getattr(client, "host", None) or "unknown"
+    if host in _LOOPBACK:
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            first = forwarded.split(",")[0].strip()
+            if first:
+                return f"ip:{first}"
+    return f"ip:{host}"
 
 
 class InboundRateLimitMiddleware(BaseHTTPMiddleware):

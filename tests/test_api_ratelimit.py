@@ -71,16 +71,43 @@ class TestTokenBucket:
         assert limiter.allow("b")[0] is True
 
     def test_tokens_refill(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The fake clock goes in first: if the bucket is created on the real clock
+        # and the fake one starts lower, elapsed time is negative and nothing refills.
+        clock = [0.0]
+        monkeypatch.setattr("api.ratelimit.time.monotonic", lambda: clock[0])
+
         limiter = TokenBucketLimiter(per_minute=60, burst=1)
         assert limiter.allow("a")[0] is True
         assert limiter.allow("a")[0] is False
 
-        # One token per second: after a second, one request fits again.
+        # One token per second: after a second and a half, one request fits again.
+        clock[0] = 1.5
+        assert limiter.allow("a")[0] is True
+
+    def test_idle_buckets_are_dropped(self, monkeypatch: pytest.MonkeyPatch) -> None:
         clock = [0.0]
         monkeypatch.setattr("api.ratelimit.time.monotonic", lambda: clock[0])
-        clock[0] = 1.5
 
-        assert limiter.allow("a")[0] is True
+        limiter = TokenBucketLimiter(per_minute=60, burst=1, idle_seconds=60)
+        limiter.allow("a")
+        assert limiter.allow("a")[0] is False
+
+        # A silent caller must not accumulate state: after the idle window its bucket
+        # is gone, and its allowance is back because that is what a fresh bucket means.
+        clock[0] = 120.0
+        limiter.allow("b")
+        assert "a" not in limiter._buckets
+
+    def test_the_map_is_capped(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        clock = [0.0]
+        monkeypatch.setattr("api.ratelimit.time.monotonic", lambda: clock[0])
+
+        limiter = TokenBucketLimiter(per_minute=60, burst=5, idle_seconds=3_600, max_buckets=10)
+        for index in range(50):
+            clock[0] = float(index)
+            limiter.allow(f"caller-{index}")
+
+        assert len(limiter._buckets) <= 10
 
 
 class TestMiddleware:
@@ -109,14 +136,17 @@ class TestMiddleware:
         for _ in range(5):
             assert client.get("/health").status_code == 200
 
-    def test_a_presented_key_gets_its_own_bucket(self) -> None:
-        client = TestClient(_app())
-        first = {"Authorization": "Bearer aaaaaaaa.secret"}
-        second = {"Authorization": "Bearer bbbbbbbb.secret"}
+    def test_rotating_credentials_do_not_buy_extra_allowance(self) -> None:
+        """A caller could otherwise send a fresh random key per request.
 
-        assert client.post("/orders", headers=first).status_code == 200
-        assert client.post("/orders", headers=first).status_code == 429
-        assert client.post("/orders", headers=second).status_code == 200
+        The bucket is keyed on the client address, so an unvalidated key cannot move
+        the caller into a new one.
+        """
+        client = TestClient(_app())
+
+        assert client.post("/orders", headers={"Authorization": "Bearer aaaaaaaa.secret"}).status_code == 200
+        assert client.post("/orders", headers={"Authorization": "Bearer bbbbbbbb.secret"}).status_code == 429
+        assert client.post("/orders", headers={"Authorization": "Bearer cccccccc.secret"}).status_code == 429
 
     def test_disabled_means_no_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT", "off")
@@ -135,14 +165,17 @@ class TestIdentity:
         raw = [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()]
         return Request({"type": "http", "path": "/", "client": (host, 1), "headers": raw})
 
-    def test_a_key_is_identified_by_its_public_prefix(self) -> None:
+    def test_a_credential_is_not_used_as_the_identity(self) -> None:
+        """An unvalidated key prefix would be a caller-controlled bucket key."""
         key = identity(self._request({"Authorization": "Bearer abcd1234.verysecret"}))
-        assert key == "key:abcd1234"
-        assert "verysecret" not in key
+        assert key == "ip:127.0.0.1"
+        assert "abcd1234" not in key
 
-    def test_an_anonymous_caller_is_identified_by_address(self) -> None:
-        assert identity(self._request(host="203.0.113.5")) == "ip:203.0.113.5"
+    def test_a_direct_client_is_identified_by_its_socket_address(self) -> None:
+        request = self._request({"X-Forwarded-For": "203.0.113.5"}, host="192.168.1.50")
+        # Reaching the API directly, the header is the caller's own claim.
+        assert identity(request) == "ip:192.168.1.50"
 
-    def test_forwarded_address_wins_over_the_proxy_socket(self) -> None:
-        request = self._request({"X-Forwarded-For": "203.0.113.5, 127.0.0.1"})
+    def test_the_local_proxy_can_speak_for_the_client(self) -> None:
+        request = self._request({"X-Forwarded-For": "203.0.113.5, 127.0.0.1"}, host="127.0.0.1")
         assert identity(request) == "ip:203.0.113.5"

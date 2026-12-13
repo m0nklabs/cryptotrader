@@ -25,10 +25,26 @@ A token bucket per identity, with separate buckets for reads and writes:
 Reads are `GET`/`HEAD`/`OPTIONS`; writes are `POST`/`PUT`/`PATCH`/`DELETE`. Writes get
 the tighter bucket because a looping write is the case that persists rows.
 
-**Identity** is the presented credential's public prefix (`key:abcd1234`) when a key
-is sent, and the client address otherwise. Two consumers with different keys never
-share a bucket. The prefix is the identifying half of a key by design, so no secret
-is retained.
+**Identity is the client address** — not the presented credential. A key prefix is
+caller-controlled until someone validates it, so keying a bucket on it would hand a
+client a fresh burst for every random `Authorization` value it invents. Counting per
+credential belongs with an authentication path that can verify the key; until this
+branch merges such a one, the address is the honest identity.
+
+`X-Forwarded-For` is read **only when the request arrives from the local proxy**
+(loopback socket), matching the trust rule the authentication path uses. Read
+unconditionally it is just another caller-controlled header: a direct client could
+rotate it per request and never be limited.
+
+```
+direct client   -> ip:<socket address>        X-Forwarded-For ignored
+via local proxy -> ip:<first forwarded hop>   the proxy appended the real client
+```
+
+**State is bounded.** A bucket nobody has touched for `idle_seconds` (60) is dropped
+and the map is capped at 10 000 identities, oldest first when over. A limiter that
+keeps a bucket per identity forever is a memory leak with extra steps — rotating
+addresses is cheap, and it must not cost the server memory.
 
 **Never throttled:** `/health`, `/healthz`, `/ws`, `/docs`, `/redoc`, `/openapi.json`.
 A liveness probe that receives a 429 reports the wrong thing.
@@ -48,12 +64,12 @@ authentication refusals, so a consumer can handle both the same way.
   process would keep its own set — the limits would multiply by the worker count. The
   current deployment runs one API process; changing that requires moving the buckets
   into shared storage first.
-- **The forwarded address is trusted when present.** Behind the dashboard's Vite proxy
-  that is the real client, because the proxy appends it. A client talking to the API
-  directly can claim any `X-Forwarded-For` it likes and shift its own bucket; the
-  write path is still gated by authentication.
-- **A limit is not fairness.** One noisy consumer cannot starve another only because
-  identities are separate, and there is no queueing or prioritisation beyond that.
+- **The forwarded address is trusted only from the local proxy.** Since a direct
+  client's header is ignored, it cannot shift its own bucket that way.
+- **Consumers behind one address share a bucket.** Two agents on the same host are one
+  identity until per-credential limits exist, which needs a validated credential.
+- **A limit is not fairness.** Identities are separate, so one noisy address cannot
+  exhaust another's allowance, and there is no queueing beyond that.
 
 ## Tests
 

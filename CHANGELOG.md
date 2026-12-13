@@ -8,9 +8,12 @@
   looping client could fill `paper_orders` without ever being refused.
 - Refusals are `429` with `Retry-After` and the same structured body as the
   authentication refusals: `{"error": "rate_limited", "retryable": true}`.
-- Identity is the presented key's public prefix, or the client address when no key is
-  sent, so two consumers never share a bucket. `/health`, `/healthz`, `/ws` and the
-  documentation paths are never throttled.
+- Identity is the **client address**, not the presented credential: an unvalidated key
+  prefix is caller-controlled, so rotating fake keys would buy a fresh bucket per
+  request. `X-Forwarded-For` is read only when the request comes from the local proxy.
+  `/health`, `/healthz`, `/ws` and the documentation paths are never throttled.
+- Bucket state is bounded: idle identities expire after 60 s and the map is capped at
+  10 000, so rotating addresses cannot grow memory without limit.
 - Settings, the refusal contract and the limitations (in-memory, per-process) are in
   `docs/RATE_LIMITING.md`. The test suite runs with throttling off so a long run does
   not refuse its own requests.
