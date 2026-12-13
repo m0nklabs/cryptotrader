@@ -340,6 +340,13 @@ class TestEnforcementOverHttp:
 class TestMutationAudit:
     """A mutation must leave a durable record of who performed it."""
 
+    @pytest.fixture(autouse=True)
+    def _reset_backoff(self, monkeypatch: pytest.MonkeyPatch):
+        """Keep one test's failure from muting the next one's audit write."""
+        from api import main as api_main
+
+        monkeypatch.setattr(api_main, "_audit_unavailable_until", 0.0)
+
     @staticmethod
     def _order():
         from decimal import Decimal
@@ -425,6 +432,12 @@ class TestAuditIsBounded:
     ``asyncpg.create_pool`` waited on a database that never answered.
     """
 
+    @pytest.fixture(autouse=True)
+    def _reset_backoff(self, monkeypatch: pytest.MonkeyPatch):
+        from api import main as api_main
+
+        monkeypatch.setattr(api_main, "_audit_unavailable_until", 0.0)
+
     @staticmethod
     def _order():
         from decimal import Decimal
@@ -488,4 +501,67 @@ class TestAuditIsBounded:
 
         # One attempt, then silence: a down database must not be probed per mutation.
         assert len(attempts) == 1
+
+
+class TestLocalCallerWithACredential:
+    """A presented key is verified even from this host.
+
+    The local exemption is for the caller that has no credential. Skipping a
+    presented one let a read-only key mutate from loopback and recorded the
+    credential as "local".
+    """
+
+    def test_a_read_only_key_cannot_mutate_from_loopback(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        presented, entry = key_env(scopes="read")
+        monkeypatch.setenv(ENV_VAR, entry)
+
+        with pytest.raises(HTTPException) as excinfo:
+            require_scope(SCOPE_PAPER_WRITE)(
+                make_request("127.0.0.1"), f"Bearer {presented}",
+            )
+
+        assert excinfo.value.status_code == 403
+        assert excinfo.value.detail["error"] == "scope_missing"
+
+    def test_a_valid_key_keeps_its_identity_on_loopback(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        presented, entry = key_env()
+        monkeypatch.setenv(ENV_VAR, entry)
+
+        actor = require_scope(SCOPE_PAPER_WRITE)(
+            make_request("127.0.0.1"), f"Bearer {presented}",
+        )
+
+        assert actor.credential == "key"
+        assert actor.name == "a33"
+
+    def test_an_invalid_key_is_refused_even_on_loopback(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setenv(ENV_VAR, key_env()[1])
+
+        with pytest.raises(HTTPException) as excinfo:
+            require_scope(SCOPE_PAPER_WRITE)(
+                make_request("127.0.0.1"), "Bearer nope.nope",
+            )
+
+        assert excinfo.value.status_code == 401
+        assert excinfo.value.detail["error"] == "invalid_key"
+
+    def test_a_valid_key_is_not_blocked_by_the_browser_origin_rule(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The origin rule guards the keyless path; a key is its own credential."""
+        presented, entry = key_env()
+        monkeypatch.setenv(ENV_VAR, entry)
+
+        actor = require_scope(SCOPE_PAPER_WRITE)(
+            make_request("127.0.0.1", origin="https://evil.example"),
+            f"Bearer {presented}",
+        )
+
+        assert actor.credential == "key"
 

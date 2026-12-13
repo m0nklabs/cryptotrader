@@ -225,24 +225,28 @@ def require_scope(scope: str) -> Callable[..., Actor]:
         request: Request,
         authorization: str | None = Header(default=None, alias="Authorization"),
     ) -> Actor:
-        if _is_trusted_local(request):
-            if _is_browser_origin(request):
-                raise _deny(
-                    status.HTTP_401_UNAUTHORIZED,
-                    "auth_required",
-                    "Cross-origin browser request: send 'Authorization: Bearer <key>'.",
-                )
-            logger.info(
-                "mutating request %s %s by %s (%s)",
-                request.method,
-                request.url.path,
-                LOCAL_ACTOR.name,
-                LOCAL_ACTOR.credential,
-            )
-            return LOCAL_ACTOR
-
         presented = _presented(authorization)
+
+        # A presented credential is always verified, even from this host: the local
+        # exemption is for the caller that has none. Otherwise a loopback caller could
+        # present a read-only key and mutate anyway, and its audit record would say
+        # "local" instead of naming the key that asked.
         if presented is None:
+            if _is_trusted_local(request):
+                if _is_browser_origin(request):
+                    raise _deny(
+                        status.HTTP_401_UNAUTHORIZED,
+                        "auth_required",
+                        "Cross-origin browser request: send 'Authorization: Bearer <key>'.",
+                    )
+                logger.info(
+                    "mutating request %s %s by %s (%s)",
+                    request.method,
+                    request.url.path,
+                    LOCAL_ACTOR.name,
+                    LOCAL_ACTOR.credential,
+                )
+                return LOCAL_ACTOR
             raise _deny(
                 status.HTTP_401_UNAUTHORIZED,
                 "auth_required",

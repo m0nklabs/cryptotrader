@@ -82,8 +82,14 @@ The socket address alone is **not** enough to decide that. The Vite proxy listen
 reaches the proxy arrives at the API with a loopback address. Trusting it would have
 reopened exactly the hole #426 is about, one hop away.
 
+A presented credential is always verified, even from this host. The exemption is for
+the caller that has **none**: skipping a presented key would let a read-only credential
+mutate from loopback and would record the request as "local" instead of naming the key.
+The browser-origin rule likewise guards only the keyless path — a valid key is its own
+credential, wherever the browser came from.
+
 The rule is therefore: **trusted only if the socket is loopback AND the forwarded
-chain is loopback too.**
+chain is loopback too** — and only when no credential was presented.
 
 - The proxy runs with `xfwd: true`, so it reports the original client in
   `X-Forwarded-For`.
