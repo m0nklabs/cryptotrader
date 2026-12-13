@@ -45,7 +45,6 @@ from dataclasses import dataclass
 from typing import Callable
 
 import logging
-import os
 
 from fastapi import Header, HTTPException, Request, status
 
@@ -182,9 +181,7 @@ def _is_trusted_local(request: Request) -> bool:
 def _trusted_origins() -> frozenset[str]:
     """Origins allowed to keep the local exemption, read at use time."""
     raw = os.environ.get("CRYPTOTRADER_DASHBOARD_ORIGINS", _DEFAULT_DASHBOARD_ORIGINS)
-    return frozenset(
-        origin.strip().rstrip("/").lower() for origin in raw.split(",") if origin.strip()
-    )
+    return frozenset(origin.strip().rstrip("/").lower() for origin in raw.split(",") if origin.strip())
 
 
 def _is_browser_origin(request: Request) -> bool:

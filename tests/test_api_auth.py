@@ -322,7 +322,8 @@ class TestMutationAudit:
 
     @pytest.mark.asyncio
     async def test_successful_mutation_records_the_actor(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         from api import main as api_main
         from api.auth import Actor
@@ -363,7 +364,8 @@ class TestMutationAudit:
 
     @pytest.mark.asyncio
     async def test_a_failed_audit_write_does_not_undo_the_mutation(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         from api import main as api_main
         from api.auth import Actor
@@ -379,4 +381,3 @@ class TestMutationAudit:
             "CREATED",
             self._order(),
         )
-
