@@ -14,6 +14,7 @@ key is a bypass, not a limit.
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import threading
@@ -25,6 +26,8 @@ from typing import Callable
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
+
+logger = logging.getLogger(__name__)
 
 # Paths that must never be throttled: liveness probes, the websocket upgrade and the
 # OpenAPI surface. A monitor that gets a 429 because the API is busy is a monitor
@@ -155,6 +158,31 @@ _write_limiter: TokenBucketLimiter | None = None
 _limiters_lock = threading.Lock()
 
 
+def _positive_number(name: str, default: float, *, minimum: float = 0.0) -> float:
+    """Read a numeric setting, refusing values that cannot describe a bucket.
+
+    ``nan`` would reach ``math.ceil`` and turn a refusal into a 500, ``inf`` would
+    replenish forever and quietly disable the limit, and a zero rate never refills at
+    all. A bad value falls back to the default with a warning instead of taking the
+    API down: a configuration mistake must not become an outage.
+    """
+    raw = _setting(name, "")
+    if not raw.strip():
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("ignoring %s=%r: not a number; using %s", name, raw, default)
+        return default
+    if not math.isfinite(value):
+        logger.warning("ignoring %s=%r: not finite; using %s", name, raw, default)
+        return default
+    if value <= minimum:
+        logger.warning("ignoring %s=%r: must be greater than %s; using %s", name, raw, minimum, default)
+        return default
+    return value
+
+
 def _limiters() -> tuple[TokenBucketLimiter, TokenBucketLimiter]:
     """Read and write limiter, built once from the environment."""
     global _read_limiter, _write_limiter
@@ -162,13 +190,14 @@ def _limiters() -> tuple[TokenBucketLimiter, TokenBucketLimiter]:
         with _limiters_lock:
             if _read_limiter is None:
                 _read_limiter = TokenBucketLimiter(
-                    per_minute=float(_setting("CRYPTOTRADER_RATE_LIMIT_READ_PER_MIN", "600")),
-                    burst=float(_setting("CRYPTOTRADER_RATE_LIMIT_READ_BURST", "120")),
+                    per_minute=_positive_number("CRYPTOTRADER_RATE_LIMIT_READ_PER_MIN", 600.0),
+                    # A burst below one token would refuse every request outright.
+                    burst=_positive_number("CRYPTOTRADER_RATE_LIMIT_READ_BURST", 120.0, minimum=1.0),
                 )
             if _write_limiter is None:
                 _write_limiter = TokenBucketLimiter(
-                    per_minute=float(_setting("CRYPTOTRADER_RATE_LIMIT_WRITE_PER_MIN", "60")),
-                    burst=float(_setting("CRYPTOTRADER_RATE_LIMIT_WRITE_BURST", "10")),
+                    per_minute=_positive_number("CRYPTOTRADER_RATE_LIMIT_WRITE_PER_MIN", 60.0),
+                    burst=_positive_number("CRYPTOTRADER_RATE_LIMIT_WRITE_BURST", 10.0, minimum=1.0),
                 )
     return _read_limiter, _write_limiter
 

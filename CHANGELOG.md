@@ -18,6 +18,9 @@
   flood cannot make every other caller pay for the sweep.
 - Behind the local proxy the **last** forwarded hop is used, because the proxy appends
   it; the first entry is caller-supplied and rotating it would buy a fresh bucket.
+- Settings are validated: a non-numeric, non-finite, non-positive or sub-one value is
+  ignored in favour of the default with a warning, so a typo in `.env` cannot turn a
+  refusal into a 500 or silently switch the limit off.
 - Settings, the refusal contract and the limitations (in-memory, per-process) are in
   `docs/RATE_LIMITING.md`. The test suite runs with throttling off so a long run does
   not refuse its own requests.

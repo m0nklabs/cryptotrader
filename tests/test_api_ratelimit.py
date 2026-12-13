@@ -152,6 +152,39 @@ class TestTokenBucket:
         assert len(limiter._buckets) <= 10
 
 
+class TestSettings:
+    """A configuration mistake must not become an outage or a silent no-limit."""
+
+    @pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "0", "-5", "abc", ""])
+    def test_invalid_rates_fall_back_to_the_default(
+        self, monkeypatch: pytest.MonkeyPatch, raw: str,
+    ) -> None:
+        from api.ratelimit import _positive_number
+
+        monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_READ_PER_MIN", raw)
+
+        assert _positive_number("CRYPTOTRADER_RATE_LIMIT_READ_PER_MIN", 600.0) == 600.0
+
+    def test_a_burst_below_one_falls_back(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A burst under one token refuses every request outright."""
+        from api.ratelimit import _positive_number
+
+        monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_READ_BURST", "0.5")
+
+        assert _positive_number(
+            "CRYPTOTRADER_RATE_LIMIT_READ_BURST", 120.0, minimum=1.0,
+        ) == 120.0
+
+    def test_a_valid_override_is_used(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from api.ratelimit import _positive_number
+
+        monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_READ_PER_MIN", "1200")
+
+        assert _positive_number("CRYPTOTRADER_RATE_LIMIT_READ_PER_MIN", 600.0) == 1200.0
+
+
 class TestMiddleware:
     def test_a_write_is_refused_after_its_burst(self) -> None:
         client = TestClient(_app())
@@ -219,7 +252,9 @@ class TestIdentity:
         assert identity(request) == "ip:192.168.1.50"
 
     def test_the_local_proxy_can_speak_for_the_client(self) -> None:
-        request = self._request({"X-Forwarded-For": "203.0.113.5, 127.0.0.1"}, host="127.0.0.1")
+        # A browser sends no X-Forwarded-For, so the proxy appends the client address
+        # as the only entry. That is the documented single-proxy case.
+        request = self._request({"X-Forwarded-For": "203.0.113.5"}, host="127.0.0.1")
         assert identity(request) == "ip:203.0.113.5"
 
     def test_an_attacker_supplied_first_hop_is_ignored(self) -> None:

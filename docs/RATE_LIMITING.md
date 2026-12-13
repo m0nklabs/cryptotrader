@@ -22,6 +22,12 @@ A token bucket per identity, with separate buckets for reads and writes:
 | `CRYPTOTRADER_RATE_LIMIT_WRITE_PER_MIN` | `60` | sustained write rate |
 | `CRYPTOTRADER_RATE_LIMIT_WRITE_BURST` | `10` | write burst allowance |
 
+A value that cannot describe a bucket is ignored in favour of the default, with a
+warning in the log: `nan` would reach `math.ceil` and turn a refusal into a 500, `inf`
+would replenish forever and silently disable the limit, a non-positive rate never
+refills, and a burst below one refuses every request. A configuration mistake must not
+become an outage.
+
 Reads are `GET`/`HEAD`/`OPTIONS`; writes are `POST`/`PUT`/`PATCH`/`DELETE`. Writes get
 the tighter bucket because a looping write is the case that persists rows.
 
