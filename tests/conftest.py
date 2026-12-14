@@ -12,6 +12,34 @@ from core.types import Candle
 
 
 @pytest.fixture(autouse=True)
+def _audit_is_available(monkeypatch, request):
+    """Give the suite a working audit trail.
+
+    The write-ahead contract refuses a mutation whose record cannot be written, so
+    without a database every order test would answer 503 before reaching what it
+    checks. tests/test_api_auth.py exercises the audit itself and is excluded, so it
+    still sees the real behaviour.
+    """
+    if request.path.name == "test_api_auth.py":
+        return
+
+    from api import order_audit
+
+    async def _begin(*args, **kwargs):
+        return 1
+
+    async def _complete(*args, **kwargs):
+        return None
+
+    async def _abandon(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(order_audit, "begin", _begin)
+    monkeypatch.setattr(order_audit, "complete", _complete)
+    monkeypatch.setattr(order_audit, "abandon", _abandon)
+
+
+@pytest.fixture(autouse=True)
 def _test_client_is_local(monkeypatch, request):
     """Treat the in-process test client as a local caller.
 

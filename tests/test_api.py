@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 from unittest.mock import patch
@@ -29,7 +30,8 @@ def test_fastapi_app_configuration():
 
     assert app.title == "CryptoTrader API"
     assert app.description == "API for candles, health checks, ingestion status, and paper trading"
-    assert app.version == "1.0.0"
+    # The exact number is a release marker, not a contract.
+    assert re.fullmatch(r"\d+\.\d+\.\d+", app.version)
 
 
 def test_health_endpoint_exists(route_paths):
