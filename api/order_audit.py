@@ -211,6 +211,9 @@ async def abandon(log_id: int, reason: str) -> None:
 
 
 REPLAY_INTERVAL_SECONDS = 300.0
+REPLAY_PAGE_SIZE = 200
+# A ceiling on how much a single sweep may read, so a large backlog cannot stall the loop.
+MAX_REPLAY_PAGES = 50
 
 
 async def replay_loop(interval_seconds: float = REPLAY_INTERVAL_SECONDS) -> None:
@@ -241,6 +244,9 @@ async def replay_pending() -> int:
     outcome would be worse than admitting the gap.
     """
 
+    cursor_time = None
+    cursor_id = 0
+
     async def _read() -> Any:
         pool = await _get_pool()
         async with pool.acquire() as conn:
@@ -251,36 +257,53 @@ async def replay_pending() -> int:
                 WHERE status = $1
                   AND (metadata::jsonb ->> 'state') = 'intent'
                   AND event_time < now() - ($2 || ' seconds')::interval
-                ORDER BY event_time
-                LIMIT 200
+                  AND ($3::timestamptz IS NULL
+                       OR (event_time, id) > ($3::timestamptz, $4::bigint))
+                ORDER BY event_time, id
+                LIMIT $5
                 """,
                 PENDING,
                 str(int(REPLAY_GRACE_SECONDS)),
+                cursor_time,
+                cursor_id,
+                REPLAY_PAGE_SIZE,
             )
 
-    try:
-        # The whole read is bounded, including acquisition and the query: startup waits
-        # for this, and a database that accepts a connection but never answers would
-        # otherwise keep the API from ever becoming ready.
-        rows = await _timeout(_read(), AUDIT_CONNECT_TIMEOUT_SECONDS * 2)
-    except Exception:
-        logger.warning("audit replay skipped: the database is unreachable", exc_info=True)
-        return 0
+    reported = 0
 
-    for row in rows:
+    for _ in range(MAX_REPLAY_PAGES):
         try:
-            metadata = json.loads(row["metadata"]) if row["metadata"] else {}
-        except (TypeError, ValueError):
-            metadata = {}
-        logger.error(
-            "mutation %s for %s %s (%s) is PENDING since %s: accepted, outcome never recorded (actor=%s)",
-            row["id"],
-            row["symbol"],
-            row["side"],
-            row["order_id"],
-            row["event_time"],
-            metadata.get("actor", "unknown"),
-        )
-    if rows:
-        logger.error("%d mutation(s) await manual reconciliation", len(rows))
-    return len(rows)
+            # The whole read is bounded, including acquisition and the query: startup waits
+            # for this, and a database that accepts a connection but never answers would
+            # otherwise keep the API from ever becoming ready.
+            rows = await _timeout(_read(), AUDIT_CONNECT_TIMEOUT_SECONDS * 2)
+        except Exception:
+            logger.warning("audit replay skipped: the database is unreachable", exc_info=True)
+            return reported
+
+        for row in rows:
+            try:
+                metadata = json.loads(row["metadata"]) if row["metadata"] else {}
+            except (TypeError, ValueError):
+                metadata = {}
+            logger.error(
+                "mutation %s for %s %s (%s) is PENDING since %s: accepted, outcome never recorded (actor=%s)",
+                row["id"],
+                row["symbol"],
+                row["side"],
+                row["order_id"],
+                row["event_time"],
+                metadata.get("actor", "unknown"),
+            )
+        reported += len(rows)
+
+        if len(rows) < REPLAY_PAGE_SIZE:
+            break
+        # Reported rows stay unresolved, so without a cursor the next sweep would read the
+        # same oldest page and the 201st intent would never be seen.
+        cursor_time = rows[-1]["event_time"]
+        cursor_id = rows[-1]["id"]
+
+    if reported:
+        logger.error("%d mutation(s) await manual reconciliation", reported)
+    return reported

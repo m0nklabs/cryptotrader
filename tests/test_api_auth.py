@@ -534,6 +534,47 @@ class TestWriteAheadAudit:
         assert '"state": "refused"' in params[6]  # metadata says why
 
     @pytest.mark.asyncio
+    async def test_replay_pages_through_every_unresolved_intent(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Reporting the same oldest page forever would hide the 201st intent."""
+        from api import order_audit
+
+        page = [{"id": i, "order_id": str(i), "symbol": "BTCUSD", "side": "BUY",
+                 "event_time": "2026-12-14T05:00:00Z", "metadata": '{"actor": "a33"}'}
+                for i in range(1, 201)]
+        calls = []
+
+        class _Conn:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def fetch(self, *args):
+                calls.append(args)
+                # First sweep: a full page (more may follow). Second: the remainder.
+                return page if len(calls) == 1 else page[:1]
+
+        class _Pool:
+            def acquire(self):
+                return _Conn()
+
+        async def _get_pool():
+            return _Pool()
+
+        monkeypatch.setattr(order_audit, "_get_pool", _get_pool)
+        monkeypatch.setattr(order_audit, "MAX_REPLAY_PAGES", 5)
+
+        reported = await order_audit.replay_pending()
+
+        assert len(calls) == 2, "a full page must be followed by another read"
+        assert reported == 201
+        # the second read carries a cursor instead of starting from the top again
+        assert calls[1][-3] is not None
+
+    @pytest.mark.asyncio
     async def test_replay_runs_periodically_not_only_at_startup(
         self,
         monkeypatch: pytest.MonkeyPatch,
