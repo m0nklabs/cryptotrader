@@ -18,6 +18,9 @@ jobs:
   autofix:
     name: Auto-fix style (PRs only)
     runs-on: [self-hosted, Linux]
+    # Bounded so a wedged checkout or formatter fails instead of holding the job
+    # (and the merge gate) open until someone notices.
+    timeout-minutes: 15
     if: github.event_name == 'pull_request'
     permissions:
       contents: write
@@ -80,6 +83,9 @@ jobs:
   backend:
     name: Backend (ruff + pytest)
     runs-on: [self-hosted, Linux]
+    # The suite runs in under a minute; 20 minutes means something is wedged.
+    # Without this, a hung job blocks the merge gate indefinitely (#499).
+    timeout-minutes: 20
     needs: [autofix]
     if: always() && (needs.autofix.result == 'success' || needs.autofix.result == 'skipped')
 
@@ -164,6 +170,7 @@ jobs:
   frontend:
     name: Frontend (build)
     runs-on: [self-hosted, Linux]
+    timeout-minutes: 20
     needs: [autofix]
     if: always() && (needs.autofix.result == 'success' || needs.autofix.result == 'skipped')
 

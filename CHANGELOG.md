@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-14
+### CI jobs are bounded (#499)
+- Every job in `.github/workflows/ci.yml` declares `timeout-minutes` (backend and
+  frontend 20, autofix 15). A job that wedges now fails at that point instead of
+  holding the merge gate open indefinitely; the suite itself finishes in under a
+  minute, so the ceiling only catches something genuinely stuck.
+- This does not explain the *other* half of #499 — a run that never dispatches any
+  jobs at all, which happens before this file is read — and that stays with the
+  runner pool.
+
 ## 2026-12-13
 ### Inbound requests are throttled (#496)
 - `api/ratelimit.py` puts a token bucket in front of every route: `600` reads and
