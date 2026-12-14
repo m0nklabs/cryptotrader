@@ -33,6 +33,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from api.candle_stream import get_candle_stream_service
+from api.ratelimit import InboundRateLimitMiddleware
 from core.execution.paper import PaperExecutor, PaperOrder, PaperPosition
 from core.execution.execution_orchestrator import ExecutionOrchestrator
 from core.fees.model import FeeModel
@@ -113,13 +114,15 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="CryptoTrader API",
     description="API for candles, health checks, ingestion status, and paper trading",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
 
 # Add middleware for rate limit tracking
 app.add_middleware(RateLimitMiddleware)
+# Inbound throttling: core.ratelimit observes exchange headers, this one enforces a ceiling.
+app.add_middleware(InboundRateLimitMiddleware)
 
 # Global store instance (initialized on startup)
 _stores: PostgresStores | None = None
