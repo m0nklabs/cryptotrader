@@ -12,6 +12,54 @@ import pytest
 from core.types import Candle
 
 
+@pytest.fixture(autouse=True)
+def _audit_is_available(monkeypatch, request):
+    """Give the suite a working audit trail.
+
+    The write-ahead contract refuses a mutation whose record cannot be written, so
+    without a database every order test would answer 503 before reaching what it
+    checks. tests/test_api_auth.py exercises the audit itself and is excluded, so it
+    still sees the real behaviour.
+    """
+    if request.path.name == "test_api_auth.py":
+        return
+
+    from api import order_audit
+
+    async def _begin(*args, **kwargs):
+        return 1
+
+    async def _complete(*args, **kwargs):
+        return None
+
+    async def _abandon(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(order_audit, "begin", _begin)
+    monkeypatch.setattr(order_audit, "complete", _complete)
+    monkeypatch.setattr(order_audit, "abandon", _abandon)
+
+
+@pytest.fixture(autouse=True)
+def _test_client_is_local(monkeypatch, request):
+    """Treat the in-process test client as a local caller.
+
+    The mutating endpoints require a scope for anything that does not come from
+    this host (see api/auth.py). pytest's TestClient reports the client address
+    as "testclient", so every existing order/position test would answer 401
+    before reaching the behaviour it is actually testing.
+
+    tests/test_api_auth.py is excluded: it exercises the real decision, including
+    the proxy and forwarding cases, and must see the unpatched guard.
+    """
+    if request.path.name == "test_api_auth.py":
+        return
+
+    import api.auth as auth_module
+
+    monkeypatch.setattr(auth_module, "_is_trusted_local", lambda _request: True)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _throttling_off_for_the_suite():
     """Disable inbound throttling for the suite.

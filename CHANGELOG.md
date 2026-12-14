@@ -35,6 +35,43 @@
   "Wallet service not yet deployed", which stopped being true when the endpoint
   landed — and it labels mock rows as `MOCK, not real money`.
 - Existing consumers keep working: `wallets` is unchanged, `source` is additive.
+
+### Mutating API endpoints require a scoped key (#426)
+- `POST /orders`, `DELETE /orders/{order_id}` and `POST /positions/{symbol}/close`
+  now require `Authorization: Bearer <key>` with the `paper:write` scope. Requests
+  from this host are trusted without one, because the dashboard reaches the API
+  through the Vite proxy and holds no credential of its own.
+- A loopback socket is not sufficient on its own: the proxy listens on `0.0.0.0`
+  and forwards from `127.0.0.1`, so a LAN client would otherwise borrow its address.
+  The proxy now sends `X-Forwarded-For` (`xfwd: true`) and a request is trusted only
+  when the forwarded chain is local too. **Consequence:** the dashboard can place and
+  cancel orders from the host, but not from a browser on another machine, until it
+  has a session of its own.
+- Keys are stored as SHA-256 hashes in `CRYPTOTRADER_API_KEYS`, so a leaked `.env`
+  yields no usable credential. Issue one with
+  `.venv/bin/python -m api.auth generate <name> "paper:write"`.
+- Refusals are structured and non-retryable: `auth_required` (401),
+  `invalid_key` (401), `scope_missing` (403), each with `retryable: false`.
+- Documented in `docs/API_AUTH.md`, including the residual risk: a compromised
+  local process can still write, reads remain open, and there is no inbound rate
+  limit or idempotency yet.
+- A browser request from an origin other than the configured dashboard is refused
+  even from loopback: an HTML form on any page can POST to `127.0.0.1` without a
+  bearer header. `CRYPTOTRADER_DASHBOARD_ORIGINS` lists what is trusted, and the whole
+  origin is compared, not its port.
+- Successful mutations are attributed **write-ahead**: the actor and the requested
+  order are written to `order_audit_log` before the order executes, the outcome is
+  filled in on the same row afterwards, and a mutation whose record cannot be written
+  is refused with `503 audit_unavailable`. A paper order can therefore now fail for
+  database reasons, which it previously could not — the operator decided the record
+  comes first (`docs/OPERATOR_DECISIONS.md`).
+- Rows left `PENDING` by a crash are logged at ERROR on startup with their actor and
+  order id, and left for reconciliation rather than guessed at.
+- A refused mutation is recorded as `REFUSED` on the same row, so the trail
+  distinguishes "asked and denied" from "never asked".
+- Covered by `tests/test_api_auth.py`: HTTP-level checks on all three routes from a
+  non-loopback client (401 without a credential, 403 with a read-only one), so a
+  no-op guard cannot pass by accident.
 ### Bitfinex wallet reads work with real API keys
 - `BitfinexClient.get_wallets()` signed an empty request body while sending `{}`,
   so Bitfinex rejected the call with HTTP 500 `["error",10100,"apikey: invalid"]`.

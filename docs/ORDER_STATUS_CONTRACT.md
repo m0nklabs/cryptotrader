@@ -22,7 +22,7 @@ did not come from this endpoint.
 |---|---|
 | `GET /orders` | List orders. Optional `symbol` and `status` query filters. |
 | `GET /orders/{order_id}` | Single order, same row shape as the list. `404` for an unknown id. |
-| `POST /orders` | Place an order; the response carries the same row under `order`. |
+| `POST /orders` | Place an order; the response carries the same row under `order`. | Requires the `paper:write` scope (see [API_AUTH.md](API_AUTH.md)); requests from this host are trusted without a key.
 | `DELETE /orders/{order_id}` | Cancel a `PENDING` order; the cancelled row stays in the ledger. |
 
 `status` accepts every executor state: `PENDING`, `FILLED`, `CANCELLED`,

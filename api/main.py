@@ -12,11 +12,14 @@ This module provides a minimal HTTP API service for:
 
 Requirements:
 - DATABASE_URL must be set in environment
-- No authentication (local network only)
+- Mutating endpoints require an API key with the paper:write scope unless the
+  request arrives from this host (the dashboard talks to the API over the Vite
+  proxy on 127.0.0.1 and holds no credential of its own). See api/auth.py.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -28,10 +31,13 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any, Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Query, Path
+from fastapi import Depends, FastAPI, HTTPException, Query, Path
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+
+from api.auth import SCOPE_PAPER_WRITE, Actor, require_scope
+from api import order_audit
 from api.candle_stream import get_candle_stream_service
 from api.ratelimit import InboundRateLimitMiddleware
 from core.execution.paper import PaperExecutor, PaperOrder, PaperPosition
@@ -82,6 +88,16 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("AI bootstrap failed")
 
+    # Surface any mutation that was accepted whose outcome was never recorded.
+    try:
+        await order_audit.replay_pending()
+    except Exception:
+        logger.exception("audit replay failed")
+
+    # ... and keep looking: a crash-and-restart inside the grace window would otherwise
+    # never be reported for the lifetime of this process.
+    replay_task = asyncio.create_task(order_audit.replay_loop())
+
     # Optional TimesFM preload (fail-open): warm the forecasting model in a
     # daemon thread so the first /forecast call does not pay the load cost.
     # Disable with TIMESFM_PRELOAD=0 (e.g. in tests or minimal deployments).
@@ -102,6 +118,15 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        replay_task.cancel()
+        try:
+            await replay_task
+        except (asyncio.CancelledError, Exception):
+            pass
+        try:
+            await order_audit.close_pool()
+        except Exception:
+            logger.exception("audit pool shutdown failed")
         shutdown = getattr(ai_routes, "shutdown_ai", None)
         if shutdown is None:
             return
@@ -922,6 +947,63 @@ def _paper_order_fill_progress(order: PaperOrder) -> tuple[Decimal, Decimal, Dec
     return requested, filled, max(Decimal("0"), requested - filled)
 
 
+_close_locks: dict[str, Any] = {}
+_close_locks_guard = threading.Lock()
+
+
+def _position_close_lock(symbol: str) -> Any:
+    """One lock per symbol, so two closes cannot read the same quantity and both act.
+
+    Without it, both requests see the open position, both compute the same closing
+    quantity, and the second one flips the position instead of flattening it.
+    """
+    with _close_locks_guard:
+        lock = _close_locks.get(symbol)
+        if lock is None:
+            lock = asyncio.Lock()
+            _close_locks[symbol] = lock
+        return lock
+
+
+async def _begin_audit(
+    actor: Actor,
+    *,
+    event_type: str,
+    symbol: str,
+    side: str,
+    order_type: str,
+    quantity: Any = None,
+    limit_price: Any = None,
+    order_id: str | None = None,
+) -> int:
+    """Open the write-ahead record for a mutation, or refuse the mutation.
+
+    A mutation that cannot be recorded must not happen: that is the whole point of a
+    write-ahead trail, and the alternative -- executing first and hoping the log
+    write lands -- is what made the previous version's guarantee hollow.
+    """
+    try:
+        return await order_audit.begin(
+            actor,
+            event_type=event_type,
+            symbol=symbol,
+            side=side,
+            order_type=order_type,
+            quantity=quantity,
+            limit_price=limit_price,
+            order_id=order_id,
+        )
+    except order_audit.AuditUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "audit_unavailable",
+                "message": str(exc),
+                "retryable": True,
+            },
+        ) from exc
+
+
 def _order_to_response(order: PaperOrder) -> dict[str, Any]:
     """Convert a PaperOrder into the paper order contract.
 
@@ -979,7 +1061,10 @@ def _position_to_response(position: PaperPosition, current_price: Decimal) -> di
 
 
 @app.post("/orders")
-async def place_order(request: OrderRequest) -> dict[str, Any]:
+async def place_order(
+    request: OrderRequest,
+    actor: Actor = Depends(require_scope(SCOPE_PAPER_WRITE)),
+) -> dict[str, Any]:
     """Place a paper trading order.
 
     Routes market orders through the shared ExecutionOrchestrator so they
@@ -1016,6 +1101,16 @@ async def place_order(request: OrderRequest) -> dict[str, Any]:
                 "message": safety.reason,
             },
         )
+
+    log_id = await _begin_audit(
+        actor,
+        event_type="CREATED",
+        symbol=request.symbol,
+        side=request.side,
+        order_type=request.order_type,
+        quantity=request.qty,
+        limit_price=request.limit_price,
+    )
 
     try:
         executor = _get_paper_executor()  # orchestrator's paper_executor
@@ -1076,9 +1171,14 @@ async def place_order(request: OrderRequest) -> dict[str, Any]:
         trade_history = _get_trade_history()
         trade_history.add_trade(request.symbol, datetime.now(timezone.utc))
 
+        await order_audit.complete(log_id, order=order, event_type="CREATED")
         return {"success": True, "order": _order_to_response(order)}
 
+    except HTTPException as exc:
+        await order_audit.abandon(log_id, f"{exc.status_code}: {exc.detail}")
+        raise
     except ValueError as e:
+        await order_audit.abandon(log_id, str(e))
         raise HTTPException(
             status_code=400,
             detail={"error": "validation_error", "message": str(e)},
@@ -1143,6 +1243,7 @@ async def get_order(
 @app.delete("/orders/{order_id}")
 async def cancel_order(
     order_id: int = Path(..., description="Order ID to cancel"),
+    actor: Actor = Depends(require_scope(SCOPE_PAPER_WRITE)),
 ) -> dict[str, Any]:
     """Cancel a pending paper order.
 
@@ -1170,8 +1271,18 @@ async def cancel_order(
             detail={"error": "cancel_failed", "message": f"Cannot cancel order with status {order.status}"},
         )
 
+    log_id = await _begin_audit(
+        actor,
+        event_type="CANCELLED",
+        symbol=order.symbol,
+        side=order.side,
+        order_type=order.order_type,
+        order_id=str(order_id),
+    )
+
     success = executor.cancel_order(order_id)
     if not success:
+        await order_audit.abandon(log_id, "the executor refused the cancellation")
         raise HTTPException(
             status_code=400,
             detail={"error": "cancel_failed", "message": "Order could not be cancelled"},
@@ -1179,6 +1290,7 @@ async def cancel_order(
 
     # Re-fetch order to get updated status
     order = executor.get_order(order_id)
+    await order_audit.complete(log_id, order=order, event_type="CANCELLED")
     return {"success": True, "order": _order_to_response(order) if order else None}
 
 
@@ -1219,6 +1331,7 @@ async def list_positions(
 async def close_position(
     symbol: str = Path(..., description="Symbol to close"),
     market_price: Decimal = Query(..., gt=0, description="Current market price for closing"),
+    actor: Actor = Depends(require_scope(SCOPE_PAPER_WRITE)),
 ) -> dict[str, Any]:
     """Close an open position at market price.
 
@@ -1233,55 +1346,96 @@ async def close_position(
         HTTPException: If no position exists for the symbol.
     """
     executor = _get_paper_executor()
-    position = executor.get_position(symbol)
 
-    if position is None or position.qty == 0:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": "not_found", "message": f"No open position for {symbol}"},
+    # Two concurrent closes would otherwise both read the same open quantity and submit
+    # it, turning a flatten into a reversal. The lock covers lookup, audit write and
+    # execution so the quantity that is audited is the quantity that was acted on.
+    async with _position_close_lock(symbol):
+        position = executor.get_position(symbol)
+
+        if position is None or position.qty == 0:
+            raise HTTPException(
+                status_code=404,
+                detail={"error": "not_found", "message": f"No open position for {symbol}"},
+            )
+
+        # Close position with opposite order
+        side: Literal["BUY", "SELL"] = "SELL" if position.qty > 0 else "BUY"
+        qty = abs(position.qty)
+        close_qty = position.qty
+
+        log_id = await _begin_audit(
+            actor,
+            event_type="CLOSED",
+            symbol=symbol,
+            side=side,
+            order_type="market",
+            quantity=qty,
         )
 
-    # Close position with opposite order
-    side: Literal["BUY", "SELL"] = "SELL" if position.qty > 0 else "BUY"
-    qty = abs(position.qty)
+        # The lock serializes closes, not plain orders: another POST /orders can move
+        # this position while the audit write is in flight. Acting on the quantity we
+        # read before that await would open a short instead of flattening a long.
+        # The comparison uses the captured value, not the position object: if the
+        # executor hands out its live position, reading position.qty again would compare
+        # a value with itself and never notice the change.
+        current = executor.get_position(symbol)
+        current_qty = current.qty if current is not None else Decimal("0")
+        if current_qty != close_qty:
+            await order_audit.abandon(
+                log_id,
+                "the position changed while the close was being recorded",
+            )
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "position_changed",
+                    "message": (
+                        f"The {symbol} position changed from {close_qty} to {current_qty} "
+                        "while this close was being recorded; re-read it and retry."
+                    ),
+                    "retryable": True,
+                },
+            )
 
-    order = executor.execute_paper_order(
-        symbol=symbol,
-        side=side,
-        qty=qty,
-        order_type="market",
-        market_price=market_price,
-    )
+        order = executor.execute_paper_order(
+            symbol=symbol,
+            side=side,
+            qty=qty,
+            order_type="market",
+            market_price=market_price,
+        )
 
-    # Surface actual fill outcome so callers (UI, audit, reconciliation)
-    # can see when a close was only partial or missed entirely.
-    fill_status = order.status
-    fill_qty = order.fill_qty or Decimal("0")
-    remaining_qty = max(Decimal("0"), qty - fill_qty)
+        # Surface actual fill outcome so callers (UI, audit, reconciliation)
+        # can see when a close was only partial or missed entirely.
+        fill_status = order.status
+        fill_qty = order.fill_qty or Decimal("0")
+        remaining_qty = max(Decimal("0"), qty - fill_qty)
 
-    if fill_status == "FILLED":
-        message = "Position closed"
-        success = True
-    elif fill_status == "PARTIAL":
-        message = f"Position partially closed: requested {qty}, filled {fill_qty}, remaining {remaining_qty}"
-        success = False
-    elif fill_status == "MISSED":
-        message = f"Position close missed; position unchanged for {symbol}"
-        success = False
-    else:
-        message = f"Position close returned status {fill_status}"
-        success = False
+        if fill_status == "FILLED":
+            message = "Position closed"
+            success = True
+        elif fill_status == "PARTIAL":
+            message = f"Position partially closed: requested {qty}, filled {fill_qty}, remaining {remaining_qty}"
+            success = False
+        elif fill_status == "MISSED":
+            message = f"Position close missed; position unchanged for {symbol}"
+            success = False
+        else:
+            message = f"Position close returned status {fill_status}"
+            success = False
 
-    response: dict[str, Any] = {
-        "success": success,
-        "message": message,
-        "close_order": _order_to_response(order),
-        "fill_status": fill_status,
-        "requested_qty": str(qty),
-        "filled_qty": str(fill_qty),
-        "remaining_qty": str(remaining_qty),
-    }
-    return response
+        response: dict[str, Any] = {
+            "success": success,
+            "message": message,
+            "close_order": _order_to_response(order),
+            "fill_status": fill_status,
+            "requested_qty": str(qty),
+            "filled_qty": str(fill_qty),
+            "remaining_qty": str(remaining_qty),
+        }
+        await order_audit.complete(log_id, order=order, event_type="CLOSED")
+        return response
 
 
 # =============================================================================
