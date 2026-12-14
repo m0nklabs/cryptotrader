@@ -535,14 +535,23 @@ class TestWriteAheadAudit:
 
     @pytest.mark.asyncio
     async def test_replay_pages_through_every_unresolved_intent(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Reporting the same oldest page forever would hide the 201st intent."""
         from api import order_audit
 
-        page = [{"id": i, "order_id": str(i), "symbol": "BTCUSD", "side": "BUY",
-                 "event_time": "2026-12-14T05:00:00Z", "metadata": '{"actor": "a33"}'}
-                for i in range(1, 201)]
+        page = [
+            {
+                "id": i,
+                "order_id": str(i),
+                "symbol": "BTCUSD",
+                "side": "BUY",
+                "event_time": "2026-12-14T05:00:00Z",
+                "metadata": '{"actor": "a33"}',
+            }
+            for i in range(1, 201)
+        ]
         calls = []
 
         class _Conn:
