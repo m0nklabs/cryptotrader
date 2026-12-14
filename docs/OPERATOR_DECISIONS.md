@@ -64,3 +64,27 @@ a missing one.
 **Open work this creates:** #426 (authentication and scoping), #492 (idempotency — a
 retrying client without it can duplicate orders), #491 (the wallet endpoint reports
 unmarked mock balances, so a consumer cannot trust a balance it reads).
+
+## 2026-12-13 — audit before merge
+
+Asked directly whether #494 (the scoped-key change for the mutating endpoints) should
+land its authentication layer immediately and take the write-ahead audit as a follow-up,
+or wait until the audit guarantee is real. He chose the second, verbatim:
+
+> **Write-ahead eerst, dan mergen**
+
+**What it authorizes:** implementing the write-ahead audit inside #494 — an intent row
+written before the order executes, the mutation refused when that row cannot be written,
+the outcome recorded on the same row, and leftover `PENDING` rows surfaced at startup.
+
+**What it does not authorize:** merging #494 before that lands, closing #426 against a
+best-effort audit, or changing the order path's behaviour by any wider margin than the
+guarantee requires.
+
+**What it deliberately accepts:** the critical authentication gap stays open for another
+cycle, and a paper order can now fail for database reasons. Both are consequences of the
+choice, not accidents.
+
+**Source:** the operator, answering a question in session-bf142a0c on 2026-12-13. Not
+relayed by another agent.
+

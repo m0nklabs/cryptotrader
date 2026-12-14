@@ -8,6 +8,7 @@ Provides database operations for:
 from __future__ import annotations
 
 import logging
+import json
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -231,6 +232,45 @@ async def log_order_event(
         metadata,
     )
     return log_id
+
+
+async def update_order_event(
+    conn: asyncpg.Connection,
+    log_id: int,
+    *,
+    order_id: str | None = None,
+    status: str | None = None,
+    event_type: str | None = None,
+    filled_quantity: Decimal | None = None,
+    avg_fill_price: Decimal | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> None:
+    """Close out an audit event started by :func:`log_order_event`.
+
+    The write-ahead path inserts the row before the order executes and fills in the
+    outcome here, so a mutation always has a record even when the process dies
+    between the two moments. Only the supplied fields change.
+    """
+    query = """
+        UPDATE order_audit_log
+        SET order_id = COALESCE($2, order_id),
+            status = COALESCE($3, status),
+            event_type = COALESCE($4, event_type),
+            filled_quantity = COALESCE($5, filled_quantity),
+            avg_fill_price = COALESCE($6, avg_fill_price),
+            metadata = COALESCE($7, metadata)
+        WHERE id = $1
+    """
+    await conn.execute(
+        query,
+        log_id,
+        order_id,
+        status,
+        event_type,
+        filled_quantity,
+        avg_fill_price,
+        json.dumps(metadata) if metadata is not None else None,
+    )
 
 
 async def get_order_audit_log(

@@ -38,9 +38,9 @@ from pydantic import BaseModel, Field
 import asyncpg
 
 from api.auth import SCOPE_PAPER_WRITE, Actor, require_scope
+from api import order_audit
 from api.candle_stream import get_candle_stream_service
 from core.execution.paper import PaperExecutor, PaperOrder, PaperPosition
-from db.crud import trade_history as order_audit_log
 from core.execution.execution_orchestrator import ExecutionOrchestrator
 from core.fees.model import FeeModel
 from core.market_cap.coingecko import CoinGeckoClient
@@ -88,6 +88,12 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("AI bootstrap failed")
 
+    # Surface any mutation that was accepted whose outcome was never recorded.
+    try:
+        await order_audit.replay_pending()
+    except Exception:
+        logger.exception("audit replay failed")
+
     # Optional TimesFM preload (fail-open): warm the forecasting model in a
     # daemon thread so the first /forecast call does not pay the load cost.
     # Disable with TIMESFM_PRELOAD=0 (e.g. in tests or minimal deployments).
@@ -109,7 +115,7 @@ async def lifespan(app: FastAPI):
         yield
     finally:
         try:
-            await _close_audit_pool()
+            await order_audit.close_pool()
         except Exception:
             logger.exception("audit pool shutdown failed")
         shutdown = getattr(ai_routes, "shutdown_ai", None)
@@ -124,7 +130,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="CryptoTrader API",
     description="API for candles, health checks, ingestion status, and paper trading",
-    version="1.0.0",
+    version="1.1.0",
     lifespan=lifespan,
 )
 
@@ -930,101 +936,43 @@ def _paper_order_fill_progress(order: PaperOrder) -> tuple[Decimal, Decimal, Dec
     return requested, filled, max(Decimal("0"), requested - filled)
 
 
-_audit_pool: asyncpg.Pool | None = None
-_audit_pool_lock = asyncio.Lock()
-# The audit write must never be able to hold a mutation open. A database that
-# accepts the socket but never answers would otherwise stall the request, and a
-# test suite would stall with it (measured on this branch: a CI job sat for six
-# hours with no output).
-AUDIT_CONNECT_TIMEOUT_SECONDS = 5.0
-AUDIT_WRITE_TIMEOUT_SECONDS = 5.0
-AUDIT_RETRY_AFTER_SECONDS = 30.0
-_audit_unavailable_until = 0.0
+async def _begin_audit(
+    actor: Actor,
+    *,
+    event_type: str,
+    symbol: str,
+    side: str,
+    order_type: str,
+    quantity: Any = None,
+    limit_price: Any = None,
+    order_id: str | None = None,
+) -> int:
+    """Open the write-ahead record for a mutation, or refuse the mutation.
 
-
-async def _get_audit_pool() -> asyncpg.Pool:
-    """Pool for the order audit trail.
-
-    One lazily created pool per process, fed by DATABASE_URL. Initialization is
-    serialized so two concurrent first mutations cannot create two pools and leak
-    one. Creation is bounded by a timeout: asyncpg happily waits forever on a
-    database that never answers, and a mutation must not.
+    A mutation that cannot be recorded must not happen: that is the whole point of a
+    write-ahead trail, and the alternative -- executing first and hoping the log
+    write lands -- is what made the previous version's guarantee hollow.
     """
-    global _audit_pool
-    if _audit_pool is not None:
-        return _audit_pool
-    async with _audit_pool_lock:
-        if _audit_pool is None:
-            database_url = os.environ.get("DATABASE_URL")
-            if not database_url:
-                raise RuntimeError("DATABASE_URL is not set")
-            _audit_pool = await asyncio.wait_for(
-                asyncpg.create_pool(
-                    database_url.replace("+asyncpg", ""),
-                    timeout=AUDIT_CONNECT_TIMEOUT_SECONDS,
-                ),
-                timeout=AUDIT_CONNECT_TIMEOUT_SECONDS * 2,
-            )
-    return _audit_pool
-
-
-async def _close_audit_pool() -> None:
-    """Release the audit pool on shutdown."""
-    global _audit_pool
-    if _audit_pool is not None:
-        pool, _audit_pool = _audit_pool, None
-        await pool.close()
-
-
-async def _record_mutation(actor: Actor, event_type: str, order: PaperOrder | None) -> None:
-    """Persist who performed a mutation, next to what happened.
-
-    The actor goes into ``order_audit_log.metadata``, which already exists, so this
-    needs no migration. Best effort on purpose: the order has already executed, so a
-    failed write must not pretend it did not happen -- it logs and the mutation stands.
-
-    Bounded on purpose too. Every step is under a timeout, and after a failure the
-    audit path backs off for ``AUDIT_RETRY_AFTER_SECONDS`` instead of making every
-    subsequent mutation pay for another connection attempt. Without both, an
-    unreachable database turns a paper order into a hung request.
-    """
-    global _audit_unavailable_until
-    if order is None:
-        return
-    now = time.monotonic()
-    if now < _audit_unavailable_until:
-        return
-
-    async def _write() -> None:
-        pool = await _get_audit_pool()
-        async with pool.acquire() as conn:
-            await order_audit_log.log_order_event(
-                conn,
-                order_id=str(order.order_id),
-                exchange="paper",
-                symbol=order.symbol,
-                side=order.side,
-                order_type=order.order_type,
-                status=order.status,
-                event_type=event_type,
-                event_time=datetime.now(timezone.utc),
-                quantity=order.qty,
-                filled_quantity=order.fill_qty,
-                limit_price=order.limit_price,
-                avg_fill_price=order.fill_price,
-                metadata={"actor": actor.name, "credential": actor.credential},
-            )
-
     try:
-        await asyncio.wait_for(_write(), timeout=AUDIT_WRITE_TIMEOUT_SECONDS)
-    except Exception:
-        _audit_unavailable_until = time.monotonic() + AUDIT_RETRY_AFTER_SECONDS
-        logger.exception(
-            "order audit write failed for %s order %s; retrying in %ss",
-            event_type,
-            order.order_id,
-            AUDIT_RETRY_AFTER_SECONDS,
+        return await order_audit.begin(
+            actor,
+            event_type=event_type,
+            symbol=symbol,
+            side=side,
+            order_type=order_type,
+            quantity=quantity,
+            limit_price=limit_price,
+            order_id=order_id,
         )
+    except order_audit.AuditUnavailable as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "audit_unavailable",
+                "message": str(exc),
+                "retryable": True,
+            },
+        ) from exc
 
 
 def _order_to_response(order: PaperOrder) -> dict[str, Any]:
@@ -1125,6 +1073,16 @@ async def place_order(
             },
         )
 
+    log_id = await _begin_audit(
+        actor,
+        event_type="CREATED",
+        symbol=request.symbol,
+        side=request.side,
+        order_type=request.order_type,
+        quantity=request.qty,
+        limit_price=request.limit_price,
+    )
+
     try:
         executor = _get_paper_executor()  # orchestrator's paper_executor
         orch = _get_orchestrator()
@@ -1184,10 +1142,14 @@ async def place_order(
         trade_history = _get_trade_history()
         trade_history.add_trade(request.symbol, datetime.now(timezone.utc))
 
-        await _record_mutation(actor, "CREATED", order)
+        await order_audit.complete(log_id, order=order, event_type="CREATED")
         return {"success": True, "order": _order_to_response(order)}
 
+    except HTTPException as exc:
+        await order_audit.abandon(log_id, f"{exc.status_code}: {exc.detail}")
+        raise
     except ValueError as e:
+        await order_audit.abandon(log_id, str(e))
         raise HTTPException(
             status_code=400,
             detail={"error": "validation_error", "message": str(e)},
@@ -1280,8 +1242,18 @@ async def cancel_order(
             detail={"error": "cancel_failed", "message": f"Cannot cancel order with status {order.status}"},
         )
 
+    log_id = await _begin_audit(
+        actor,
+        event_type="CANCELLED",
+        symbol=order.symbol,
+        side=order.side,
+        order_type=order.order_type,
+        order_id=str(order_id),
+    )
+
     success = executor.cancel_order(order_id)
     if not success:
+        await order_audit.abandon(log_id, "the executor refused the cancellation")
         raise HTTPException(
             status_code=400,
             detail={"error": "cancel_failed", "message": "Order could not be cancelled"},
@@ -1289,7 +1261,7 @@ async def cancel_order(
 
     # Re-fetch order to get updated status
     order = executor.get_order(order_id)
-    await _record_mutation(actor, "CANCELLED", order)
+    await order_audit.complete(log_id, order=order, event_type="CANCELLED")
     return {"success": True, "order": _order_to_response(order) if order else None}
 
 
@@ -1357,6 +1329,15 @@ async def close_position(
     side: Literal["BUY", "SELL"] = "SELL" if position.qty > 0 else "BUY"
     qty = abs(position.qty)
 
+    log_id = await _begin_audit(
+        actor,
+        event_type="CLOSED",
+        symbol=symbol,
+        side="SELL",
+        order_type="market",
+        quantity=qty,
+    )
+
     order = executor.execute_paper_order(
         symbol=symbol,
         side=side,
@@ -1393,7 +1374,7 @@ async def close_position(
         "filled_qty": str(fill_qty),
         "remaining_qty": str(remaining_qty),
     }
-    await _record_mutation(actor, "CLOSED", order)
+    await order_audit.complete(log_id, order=order, event_type="CLOSED")
     return response
 
 

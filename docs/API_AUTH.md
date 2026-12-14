@@ -137,19 +137,36 @@ Stated rather than hidden:
 
 ## Attribution
 
-A guarded mutation records who performed it. After a successful order, cancel or
-close, the route writes an `order_audit_log` row whose `metadata` carries
-`{"actor": <name>, "credential": "key" | "loopback"}`. The table and its `metadata`
-column already existed, so this needs no migration.
+A guarded mutation records who performed it **before it happens**. After the actor is
+resolved, the route writes an `order_audit_log` row carrying
+`{"actor": <name>, "credential": "key" | "loopback", "state": "intent"}` and the
+requested order, then executes, then fills in the outcome on the same row. The table and
+its `metadata` column already existed, so this needs no migration.
 
-The write is deliberately **best effort**: the order has already executed by then, so
-a failure to audit must not report the mutation as failed. A failed write raises a
-logged error and the mutation stands — which is a weaker guarantee than an audited
-transaction, and is stated here rather than implied.
+**If that row cannot be written, the mutation is refused** with `503` and
 
-It is also **bounded**. Every step runs under a timeout (`AUDIT_CONNECT_TIMEOUT_SECONDS`,
-`AUDIT_WRITE_TIMEOUT_SECONDS`), and after a failure the audit path stays quiet for
-`AUDIT_RETRY_AFTER_SECONDS` instead of making every following mutation pay for another
-connection attempt. Both constants exist because their absence is not theoretical: a
-database that accepted no connection left a CI job sitting for six hours, and the
-suite hung with it.
+```json
+{"error": "audit_unavailable", "message": "the audit trail is unavailable; the mutation was refused", "retryable": true}
+```
+
+Recording after the fact is not an audit: it loses exactly the events worth keeping — the
+one where the process died, the one where the database dropped, the one where the write
+never landed. The consequence is deliberate: a paper order can now fail for database
+reasons, which it previously could not. That is the price of the record coming first, and
+it is the operator's decision (2026-12-13, `docs/OPERATOR_DECISIONS.md`).
+
+**The gap that remains, stated rather than hidden.** The executor is in memory while this
+table is Postgres, so the two cannot share a transaction. A row still `PENDING` means the
+mutation was accepted and its outcome was never recorded. Startup scans for rows older
+than a grace window and logs each one at ERROR level with its actor and order id, then
+leaves it alone — guessing an outcome would be worse than admitting the gap. Those rows
+are the reconciliation queue.
+
+Every step is bounded (`AUDIT_CONNECT_TIMEOUT_SECONDS`, `AUDIT_WRITE_TIMEOUT_SECONDS`) and
+a failure backs the trail off for `AUDIT_RETRY_AFTER_SECONDS` rather than probing per
+request. Both constants exist because their absence is not theoretical: a database that
+never answered left a CI job sitting for six hours.
+
+A refused mutation (orchestrator veto, validation failure, executor refusal) is recorded
+as `REFUSED` on the same row, so the trail distinguishes "asked and denied" from "never
+asked".

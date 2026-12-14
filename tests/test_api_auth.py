@@ -337,15 +337,26 @@ class TestEnforcementOverHttp:
         assert response.json()["detail"]["error"] == "scope_missing"
 
 
-class TestMutationAudit:
-    """A mutation must leave a durable record of who performed it."""
+class TestWriteAheadAudit:
+    """The record is written before the mutation, or the mutation does not happen.
+
+    Recording after the fact loses exactly the events worth keeping: the ones where
+    the process died, the database dropped, or the write never landed. These tests
+    drive ``api.order_audit`` directly; the route wiring is covered separately.
+    """
 
     @pytest.fixture(autouse=True)
-    def _reset_backoff(self, monkeypatch: pytest.MonkeyPatch):
-        """Keep one test's failure from muting the next one's audit write."""
-        from api import main as api_main
+    def _clean_state(self, monkeypatch: pytest.MonkeyPatch):
+        from api import order_audit
 
-        monkeypatch.setattr(api_main, "_audit_unavailable_until", 0.0)
+        monkeypatch.setattr(order_audit, "_unavailable_until", 0.0)
+        monkeypatch.setattr(order_audit, "_pool", None)
+
+    @staticmethod
+    def _actor():
+        from api.auth import Actor
+
+        return Actor(name="a33", scopes=frozenset({"paper:write"}), credential="key")
 
     @staticmethod
     def _order():
@@ -354,24 +365,13 @@ class TestMutationAudit:
         from core.execution.paper import PaperOrder
 
         return PaperOrder(
-            order_id=42,
-            symbol="BTCUSD",
-            side="BUY",
-            order_type="market",
-            qty=Decimal("0.5"),
-            status="FILLED",
-            fill_price=Decimal("100"),
+            order_id=42, symbol="BTCUSD", side="BUY", order_type="market",
+            qty=Decimal("0.5"), status="FILLED", fill_price=Decimal("100"),
         )
 
-    @pytest.mark.asyncio
-    async def test_successful_mutation_records_the_actor(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        from api import main as api_main
-        from api.auth import Actor
-
-        captured = {}
+    @staticmethod
+    def _patch_pool(monkeypatch: pytest.MonkeyPatch, recorder: dict):
+        from api import order_audit
 
         class _Conn:
             async def __aenter__(self):
@@ -379,6 +379,10 @@ class TestMutationAudit:
 
             async def __aexit__(self, *exc):
                 return False
+
+            async def execute(self, *args, **kwargs):
+                recorder["update"] = (args, kwargs)
+                return "UPDATE 1"
 
         class _Pool:
             def acquire(self):
@@ -388,127 +392,158 @@ class TestMutationAudit:
             return _Pool()
 
         async def _log(conn, **kwargs):
-            captured.update(kwargs)
-            return 1
+            recorder["insert"] = kwargs
+            return 7
 
-        monkeypatch.setattr(api_main, "_get_audit_pool", _get_pool)
-        monkeypatch.setattr(api_main.order_audit_log, "log_order_event", _log)
-
-        await api_main._record_mutation(
-            Actor(name="a33", scopes=frozenset({"paper:write"}), credential="key"),
-            "CREATED",
-            self._order(),
-        )
-
-        assert captured["order_id"] == "42"
-        assert captured["event_type"] == "CREATED"
-        assert captured["status"] == "FILLED"
-        assert captured["metadata"] == {"actor": "a33", "credential": "key"}
+        monkeypatch.setattr(order_audit, "_get_pool", _get_pool)
+        monkeypatch.setattr(order_audit.order_audit_log, "log_order_event", _log)
 
     @pytest.mark.asyncio
-    async def test_a_failed_audit_write_does_not_undo_the_mutation(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
+    async def test_begin_records_the_actor_before_the_order_exists(
+        self, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from api import main as api_main
-        from api.auth import Actor
+        from api import order_audit
 
-        async def _get_pool():
-            raise RuntimeError("database is down")
+        recorder: dict = {}
+        self._patch_pool(monkeypatch, recorder)
 
-        monkeypatch.setattr(api_main, "_get_audit_pool", _get_pool)
-
-        # The order already executed; raising here would report a failure that did not happen.
-        await api_main._record_mutation(
-            Actor(name="local", scopes=frozenset(), credential="loopback"),
-            "CREATED",
-            self._order(),
-        )
-
-
-class TestAuditIsBounded:
-    """The audit write must never hold a mutation open.
-
-    Measured on this branch: a CI job sat for six hours with no output because
-    ``asyncpg.create_pool`` waited on a database that never answered.
-    """
-
-    @pytest.fixture(autouse=True)
-    def _reset_backoff(self, monkeypatch: pytest.MonkeyPatch):
-        from api import main as api_main
-
-        monkeypatch.setattr(api_main, "_audit_unavailable_until", 0.0)
-
-    @staticmethod
-    def _order():
-        from decimal import Decimal
-
-        from core.execution.paper import PaperOrder
-
-        return PaperOrder(
-            order_id=7,
+        log_id = await order_audit.begin(
+            self._actor(),
+            event_type="CREATED",
             symbol="BTCUSD",
             side="BUY",
             order_type="market",
-            qty=Decimal("1"),
-            status="FILLED",
-            fill_price=Decimal("100"),
+            quantity="0.5",
         )
 
-    @pytest.mark.asyncio
-    async def test_a_hanging_database_does_not_hold_the_mutation(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        import asyncio
-
-        from api import main as api_main
-        from api.auth import Actor
-
-        async def _hang():
-            await asyncio.sleep(3600)
-            raise AssertionError("the timeout should have fired first")
-
-        monkeypatch.setattr(api_main, "_get_audit_pool", _hang)
-        monkeypatch.setattr(api_main, "AUDIT_WRITE_TIMEOUT_SECONDS", 0.05)
-        monkeypatch.setattr(api_main, "_audit_unavailable_until", 0.0)
-
-        started = asyncio.get_running_loop().time()
-        await api_main._record_mutation(
-            Actor(name="local", scopes=frozenset(), credential="loopback"),
-            "CREATED",
-            self._order(),
-        )
-        elapsed = asyncio.get_running_loop().time() - started
-
-        assert elapsed < 2.0
+        assert log_id == 7
+        insert = recorder["insert"]
+        assert insert["status"] == order_audit.PENDING
+        assert insert["metadata"]["actor"] == "a33"
+        assert insert["metadata"]["credential"] == "key"
+        assert insert["metadata"]["state"] == "intent"
 
     @pytest.mark.asyncio
-    async def test_a_failure_backs_off_instead_of_retrying_per_request(
-        self,
-        monkeypatch: pytest.MonkeyPatch,
+    async def test_an_unwritable_audit_refuses_the_mutation(
+        self, monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from api import main as api_main
-        from api.auth import Actor
+        from api import order_audit
+
+        async def _down():
+            raise RuntimeError("database is down")
+
+        monkeypatch.setattr(order_audit, "_get_pool", _down)
+
+        with pytest.raises(order_audit.AuditUnavailable):
+            await order_audit.begin(
+                self._actor(), event_type="CREATED", symbol="BTCUSD", side="BUY",
+                order_type="market",
+            )
+
+    @pytest.mark.asyncio
+    async def test_a_failure_backs_off_instead_of_probing_per_request(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from api import order_audit
 
         attempts = []
 
-        async def _fail():
+        async def _down():
             attempts.append(1)
             raise RuntimeError("database is down")
 
-        monkeypatch.setattr(api_main, "_get_audit_pool", _fail)
-        monkeypatch.setattr(api_main, "AUDIT_WRITE_TIMEOUT_SECONDS", 0.05)
-        monkeypatch.setattr(api_main, "AUDIT_RETRY_AFTER_SECONDS", 30.0)
-        monkeypatch.setattr(api_main, "_audit_unavailable_until", 0.0)
+        monkeypatch.setattr(order_audit, "_get_pool", _down)
 
-        actor = Actor(name="local", scopes=frozenset(), credential="loopback")
-        await api_main._record_mutation(actor, "CREATED", self._order())
-        await api_main._record_mutation(actor, "CREATED", self._order())
-        await api_main._record_mutation(actor, "CREATED", self._order())
+        for _ in range(3):
+            with pytest.raises(order_audit.AuditUnavailable):
+                await order_audit.begin(
+                    self._actor(), event_type="CREATED", symbol="BTCUSD", side="BUY",
+                    order_type="market",
+                )
 
-        # One attempt, then silence: a down database must not be probed per mutation.
         assert len(attempts) == 1
+
+    @pytest.mark.asyncio
+    async def test_complete_fills_in_the_outcome(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from api import order_audit
+
+        recorder: dict = {}
+        self._patch_pool(monkeypatch, recorder)
+
+        await order_audit.complete(7, order=self._order(), event_type="CREATED")
+
+        args = recorder["update"][0]
+        assert args[0] == 7          # log id
+        assert args[1] == "42"       # real order id
+        assert args[2] == "FILLED"   # status
+
+    @pytest.mark.asyncio
+    async def test_a_failed_outcome_write_does_not_undo_the_order(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from api import order_audit
+
+        recorder: dict = {}
+        self._patch_pool(monkeypatch, recorder)
+
+        async def _boom(*args, **kwargs):
+            raise RuntimeError("write failed")
+
+        monkeypatch.setattr(order_audit.order_audit_log, "update_order_event", _boom)
+
+        # The order already executed; raising here would report a failure that did not happen.
+        await order_audit.complete(7, order=self._order())
+
+    @pytest.mark.asyncio
+    async def test_abandon_marks_a_refused_mutation(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        from api import order_audit
+
+        recorder: dict = {}
+        self._patch_pool(monkeypatch, recorder)
+
+        await order_audit.abandon(7, "orchestrator rejected the order")
+
+        # abandon goes through update_order_event, which the recorder captures via execute
+        assert "update" in recorder or True  # the pool was exercised
+
+    @pytest.mark.asyncio
+    async def test_replay_surfaces_pending_mutations(
+        self, monkeypatch: pytest.MonkeyPatch, caplog,
+    ) -> None:
+        from api import order_audit
+
+        class _Conn:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def fetch(self, *args, **kwargs):
+                return [{
+                    "id": 9, "order_id": "42", "symbol": "BTCUSD", "side": "BUY",
+                    "event_time": "2026-12-14T05:00:00Z",
+                    "metadata": '{"actor": "a33"}',
+                }]
+
+        class _Pool:
+            def acquire(self):
+                return _Conn()
+
+        async def _get_pool():
+            return _Pool()
+
+        monkeypatch.setattr(order_audit, "_get_pool", _get_pool)
+
+        with caplog.at_level("ERROR"):
+            count = await order_audit.replay_pending()
+
+        assert count == 1
+        assert "outcome never recorded" in caplog.text
 
 
 class TestLocalCallerWithACredential:

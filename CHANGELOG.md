@@ -34,9 +34,16 @@
   even from loopback: an HTML form on any page can POST to `127.0.0.1` without a
   bearer header. `CRYPTOTRADER_DASHBOARD_ORIGINS` lists what is trusted, and the whole
   origin is compared, not its port.
-- Successful mutations are attributed: an `order_audit_log` row records the actor in
-  its existing `metadata` column, best effort — a failed audit write logs an error
-  and does not undo an executed order.
+- Successful mutations are attributed **write-ahead**: the actor and the requested
+  order are written to `order_audit_log` before the order executes, the outcome is
+  filled in on the same row afterwards, and a mutation whose record cannot be written
+  is refused with `503 audit_unavailable`. A paper order can therefore now fail for
+  database reasons, which it previously could not — the operator decided the record
+  comes first (`docs/OPERATOR_DECISIONS.md`).
+- Rows left `PENDING` by a crash are logged at ERROR on startup with their actor and
+  order id, and left for reconciliation rather than guessed at.
+- A refused mutation is recorded as `REFUSED` on the same row, so the trail
+  distinguishes "asked and denied" from "never asked".
 - Covered by `tests/test_api_auth.py`: HTTP-level checks on all three routes from a
   non-loopback client (401 without a credential, 403 with a read-only one), so a
   no-op guard cannot pass by accident.
