@@ -30,7 +30,8 @@ def test_fastapi_app_configuration():
 
     assert app.title == "CryptoTrader API"
     assert app.description == "API for candles, health checks, ingestion status, and paper trading"
-    # The exact number is a release marker, not a contract.
+    # The exact number is a release marker, not a contract: pinning it makes every
+    # bump a test failure without telling anyone anything.
     assert re.fullmatch(r"\d+\.\d+\.\d+", app.version)
 
 

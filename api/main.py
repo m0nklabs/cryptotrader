@@ -39,6 +39,7 @@ from pydantic import BaseModel, Field
 from api.auth import SCOPE_PAPER_WRITE, Actor, require_scope
 from api import order_audit
 from api.candle_stream import get_candle_stream_service
+from api.ratelimit import InboundRateLimitMiddleware
 from core.execution.paper import PaperExecutor, PaperOrder, PaperPosition
 from core.execution.execution_orchestrator import ExecutionOrchestrator
 from core.fees.model import FeeModel
@@ -145,6 +146,8 @@ app = FastAPI(
 
 # Add middleware for rate limit tracking
 app.add_middleware(RateLimitMiddleware)
+# Inbound throttling: core.ratelimit observes exchange headers, this one enforces a ceiling.
+app.add_middleware(InboundRateLimitMiddleware)
 
 # Global store instance (initialized on startup)
 _stores: PostgresStores | None = None
