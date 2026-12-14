@@ -210,6 +210,26 @@ async def abandon(log_id: int, reason: str) -> None:
         logger.exception("audit refusal write failed for row %s", log_id)
 
 
+REPLAY_INTERVAL_SECONDS = 300.0
+
+
+async def replay_loop(interval_seconds: float = REPLAY_INTERVAL_SECONDS) -> None:
+    """Report unfinished mutations periodically, not only at startup.
+
+    Startup alone is not enough: a process that crashes right after writing an intent
+    and restarts inside the grace window finds a row too young to report, and never
+    looks again for the rest of its life. This loop closes that hole.
+    """
+    import asyncio
+
+    while True:
+        await asyncio.sleep(interval_seconds)
+        try:
+            await replay_pending()
+        except Exception:
+            logger.exception("periodic audit replay failed")
+
+
 async def replay_pending() -> int:
     """Report mutations that were accepted but whose outcome was never recorded.
 

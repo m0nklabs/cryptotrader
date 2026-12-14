@@ -93,6 +93,10 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("audit replay failed")
 
+    # ... and keep looking: a crash-and-restart inside the grace window would otherwise
+    # never be reported for the lifetime of this process.
+    replay_task = asyncio.create_task(order_audit.replay_loop())
+
     # Optional TimesFM preload (fail-open): warm the forecasting model in a
     # daemon thread so the first /forecast call does not pay the load cost.
     # Disable with TIMESFM_PRELOAD=0 (e.g. in tests or minimal deployments).
@@ -113,6 +117,11 @@ async def lifespan(app: FastAPI):
     try:
         yield
     finally:
+        replay_task.cancel()
+        try:
+            await replay_task
+        except (asyncio.CancelledError, Exception):
+            pass
         try:
             await order_audit.close_pool()
         except Exception:

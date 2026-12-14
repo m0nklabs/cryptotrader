@@ -534,6 +534,39 @@ class TestWriteAheadAudit:
         assert '"state": "refused"' in params[6]  # metadata says why
 
     @pytest.mark.asyncio
+    async def test_replay_runs_periodically_not_only_at_startup(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A crash-and-restart inside the grace window must still be surfaced.
+
+        Startup runs replay once; a row younger than the window is skipped then, so
+        without a loop the process would never look again.
+        """
+        import asyncio
+
+        from api import order_audit
+
+        real_sleep = asyncio.sleep
+        calls = []
+
+        async def _fake_replay():
+            calls.append(1)
+            return 1
+
+        async def _fast_sleep(_seconds):
+            if len(calls) >= 2:
+                raise asyncio.CancelledError
+            await real_sleep(0)
+
+        monkeypatch.setattr(order_audit, "replay_pending", _fake_replay)
+        monkeypatch.setattr(asyncio, "sleep", _fast_sleep)
+
+        with pytest.raises(asyncio.CancelledError):
+            await order_audit.replay_loop(interval_seconds=1)
+
+        assert len(calls) >= 2
+
+    @pytest.mark.asyncio
     async def test_replay_surfaces_pending_mutations(
         self,
         monkeypatch: pytest.MonkeyPatch,
