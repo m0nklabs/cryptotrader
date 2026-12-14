@@ -39,6 +39,10 @@ WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # A refusal never asks a caller to wait longer than this, whatever the maths says.
 MAX_RETRY_AFTER_SECONDS = 3600.0
 
+# Beyond this a float no longer decrements by one, so the bucket would never empty and
+# the limit would silently disappear. A burst that large is not a burst.
+MAX_BURST = 1_000_000.0
+
 
 def _setting(name: str, default: str) -> str:
     return os.environ.get(name, default)
@@ -196,6 +200,9 @@ def _number(name: str, default: float, *, minimum: float) -> float:
         return default
     if minimum == 0.0 and value <= 0.0:
         logger.warning("ignoring %s=%r: must be greater than 0; using %s", name, raw, default)
+        return default
+    if minimum > 0.0 and value > MAX_BURST:
+        logger.warning("ignoring %s=%r: above %s; using %s", name, raw, MAX_BURST, default)
         return default
     if minimum > 0.0 and value < minimum:
         logger.warning("ignoring %s=%r: must be at least %s; using %s", name, raw, minimum, default)

@@ -177,6 +177,11 @@ class TestSettings:
         monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_READ_BURST", "0.5")
         assert _at_least_one("CRYPTOTRADER_RATE_LIMIT_READ_BURST", 120.0) == 120.0
 
+        # A burst so large that float precision can no longer subtract one would
+        # silently disable the limit.
+        monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_READ_BURST", "1e20")
+        assert _at_least_one("CRYPTOTRADER_RATE_LIMIT_READ_BURST", 120.0) == 120.0
+
         # A burst of one means "no burst", which is a valid thing to ask for.
         monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_READ_BURST", "1")
         assert _at_least_one("CRYPTOTRADER_RATE_LIMIT_READ_BURST", 120.0) == 1.0
