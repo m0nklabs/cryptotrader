@@ -58,6 +58,8 @@ def _test_client_is_local(monkeypatch, request):
     import api.auth as auth_module
 
     monkeypatch.setattr(auth_module, "_is_trusted_local", lambda _request: True)
+
+
 @pytest.fixture(autouse=True, scope="session")
 def _throttling_off_for_the_suite():
     """Disable inbound throttling for the suite.

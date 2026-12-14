@@ -535,13 +535,20 @@ class TestWriteAheadAudit:
 
     @pytest.mark.asyncio
     async def test_the_cursor_survives_a_sweep_that_hits_its_page_limit(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A backlog larger than one sweep must continue, not restart at the top."""
         from api import order_audit
 
-        row = {"id": 1, "order_id": "1", "symbol": "BTCUSD", "side": "BUY",
-               "event_time": "2026-12-14T05:00:00Z", "metadata": '{"actor": "a33"}'}
+        row = {
+            "id": 1,
+            "order_id": "1",
+            "symbol": "BTCUSD",
+            "side": "BUY",
+            "event_time": "2026-12-14T05:00:00Z",
+            "metadata": '{"actor": "a33"}',
+        }
         calls = []
 
         class _Conn:

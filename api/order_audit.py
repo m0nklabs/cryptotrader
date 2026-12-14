@@ -249,7 +249,6 @@ async def replay_pending() -> int:
     """
     global _replay_cursor
 
-
     cursor_time, cursor_id = _replay_cursor
 
     async def _read() -> Any:
