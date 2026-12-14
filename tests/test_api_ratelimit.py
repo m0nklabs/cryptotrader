@@ -288,4 +288,3 @@ class TestIdentity:
         assert allowed is False
         assert math.isfinite(delay)
         assert math.ceil(delay) > 0
-
