@@ -158,14 +158,23 @@ _write_limiter: TokenBucketLimiter | None = None
 _limiters_lock = threading.Lock()
 
 
-def _positive_number(name: str, default: float, *, minimum: float = 0.0) -> float:
-    """Read a numeric setting, refusing values that cannot describe a bucket.
+def _positive_number(name: str, default: float) -> float:
+    """Read a rate setting, refusing values that cannot describe a bucket.
 
     ``nan`` would reach ``math.ceil`` and turn a refusal into a 500, ``inf`` would
-    replenish forever and quietly disable the limit, and a zero rate never refills at
-    all. A bad value falls back to the default with a warning instead of taking the
+    replenish forever and quietly disable the limit, and a zero or negative rate never
+    refills. A bad value falls back to the default with a warning instead of taking the
     API down: a configuration mistake must not become an outage.
     """
+    return _number(name, default, minimum=0.0)
+
+
+def _at_least_one(name: str, default: float) -> float:
+    """Read a burst setting. A burst below one token refuses every request outright."""
+    return _number(name, default, minimum=1.0)
+
+
+def _number(name: str, default: float, *, minimum: float) -> float:
     raw = _setting(name, "")
     if not raw.strip():
         return default
@@ -177,8 +186,11 @@ def _positive_number(name: str, default: float, *, minimum: float = 0.0) -> floa
     if not math.isfinite(value):
         logger.warning("ignoring %s=%r: not finite; using %s", name, raw, default)
         return default
-    if value <= minimum:
-        logger.warning("ignoring %s=%r: must be greater than %s; using %s", name, raw, minimum, default)
+    if minimum == 0.0 and value <= 0.0:
+        logger.warning("ignoring %s=%r: must be greater than 0; using %s", name, raw, default)
+        return default
+    if minimum > 0.0 and value < minimum:
+        logger.warning("ignoring %s=%r: must be at least %s; using %s", name, raw, minimum, default)
         return default
     return value
 
@@ -192,12 +204,12 @@ def _limiters() -> tuple[TokenBucketLimiter, TokenBucketLimiter]:
                 _read_limiter = TokenBucketLimiter(
                     per_minute=_positive_number("CRYPTOTRADER_RATE_LIMIT_READ_PER_MIN", 600.0),
                     # A burst below one token would refuse every request outright.
-                    burst=_positive_number("CRYPTOTRADER_RATE_LIMIT_READ_BURST", 120.0, minimum=1.0),
+                    burst=_at_least_one("CRYPTOTRADER_RATE_LIMIT_READ_BURST", 120.0),
                 )
             if _write_limiter is None:
                 _write_limiter = TokenBucketLimiter(
                     per_minute=_positive_number("CRYPTOTRADER_RATE_LIMIT_WRITE_PER_MIN", 60.0),
-                    burst=_positive_number("CRYPTOTRADER_RATE_LIMIT_WRITE_BURST", 10.0, minimum=1.0),
+                    burst=_at_least_one("CRYPTOTRADER_RATE_LIMIT_WRITE_BURST", 10.0),
                 )
     return _read_limiter, _write_limiter
 
