@@ -214,8 +214,10 @@ async def replay_pending() -> int:
     """Report mutations that were accepted but whose outcome was never recorded.
 
     Called at startup, fail-open: a missing database must not stop the API from
-    booting, but a ``PENDING`` row older than the grace window means an order exists
-    whose result nobody knows. It is logged loudly and left alone -- guessing an
+    booting, but a row still marked ``state: intent`` and older than the grace window
+    means an order exists whose result nobody knows. The state filter matters: a limit
+    order legitimately stays ``PENDING`` and is completed with its outcome recorded,
+    so filtering on status alone would report healthy orders as lost mutations. It is logged loudly and left alone -- guessing an
     outcome would be worse than admitting the gap.
     """
 
@@ -226,7 +228,9 @@ async def replay_pending() -> int:
                 """
                 SELECT id, order_id, symbol, side, event_time, metadata
                 FROM order_audit_log
-                WHERE status = $1 AND event_time < now() - ($2 || ' seconds')::interval
+                WHERE status = $1
+                  AND (metadata::jsonb ->> 'state') = 'intent'
+                  AND event_time < now() - ($2 || ' seconds')::interval
                 ORDER BY event_time
                 LIMIT 200
                 """,

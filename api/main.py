@@ -1360,6 +1360,27 @@ async def close_position(
             quantity=qty,
         )
 
+        # The lock serializes closes, not plain orders: another POST /orders can move
+        # this position while the audit write is in flight. Acting on the quantity we
+        # read before that await would open a short instead of flattening a long.
+        current = executor.get_position(symbol)
+        current_qty = current.qty if current is not None else Decimal("0")
+        if current_qty != position.qty:
+            await order_audit.abandon(
+                log_id, "the position changed while the close was being recorded",
+            )
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "position_changed",
+                    "message": (
+                        f"The {symbol} position changed from {position.qty} to {current_qty} "
+                        "while this close was being recorded; re-read it and retry."
+                    ),
+                    "retryable": True,
+                },
+            )
+
         order = executor.execute_paper_order(
             symbol=symbol,
             side=side,
