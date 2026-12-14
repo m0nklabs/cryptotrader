@@ -153,9 +153,7 @@ async def begin(
     except Exception as exc:
         _unavailable_until = time.monotonic() + AUDIT_RETRY_AFTER_SECONDS
         logger.exception("audit intent write failed; refusing the mutation")
-        raise AuditUnavailable(
-            "the audit trail is unavailable; the mutation was refused"
-        ) from exc
+        raise AuditUnavailable("the audit trail is unavailable; the mutation was refused") from exc
 
 
 async def complete(log_id: int, *, order: Any, event_type: str | None = None) -> None:
