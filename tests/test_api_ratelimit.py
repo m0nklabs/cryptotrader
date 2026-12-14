@@ -155,7 +155,7 @@ class TestTokenBucket:
 class TestSettings:
     """A configuration mistake must not become an outage or a silent no-limit."""
 
-    @pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "0", "-5", "abc", ""])
+    @pytest.mark.parametrize("raw", ["nan", "inf", "-inf", "0", "-5", "abc", "", "1e-307"])
     def test_invalid_rates_fall_back_to_the_default(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -270,3 +270,17 @@ class TestIdentity:
         second = self._request({"X-Forwarded-For": "10.0.0.2, 203.0.113.9"}, host="127.0.0.1")
 
         assert identity(first) == identity(second) == "ip:203.0.113.9"
+
+    def test_a_refusal_never_asks_for_an_unrepresentable_wait(self) -> None:
+        """A rate so slow that one token takes longer than math can express."""
+        import math
+
+        limiter = TokenBucketLimiter(per_minute=1e-307, burst=1)
+        assert limiter.allow("a")[0] is True
+
+        allowed, delay = limiter.allow("a")
+
+        assert allowed is False
+        assert math.isfinite(delay)
+        assert math.ceil(delay) > 0
+

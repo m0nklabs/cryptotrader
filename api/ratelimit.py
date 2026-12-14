@@ -36,6 +36,9 @@ EXEMPT_PREFIXES = ("/health", "/healthz", "/ws", "/docs", "/redoc", "/openapi.js
 
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
+# A refusal never asks a caller to wait longer than this, whatever the maths says.
+MAX_RETRY_AFTER_SECONDS = 3600.0
+
 
 def _setting(name: str, default: str) -> str:
     return os.environ.get(name, default)
@@ -143,7 +146,12 @@ class TokenBucketLimiter:
 
             missing = 1.0 - bucket.tokens
             rate = self._refill_rate()
-            return False, (missing / rate) if rate > 0 else 60.0
+            if rate <= 0:
+                return False, MAX_RETRY_AFTER_SECONDS
+            delay = missing / rate
+            if not math.isfinite(delay):
+                delay = MAX_RETRY_AFTER_SECONDS
+            return False, min(delay, MAX_RETRY_AFTER_SECONDS)
 
     def reset(self) -> None:
         """Drop every bucket (used by tests)."""
@@ -191,6 +199,12 @@ def _number(name: str, default: float, *, minimum: float) -> float:
         return default
     if minimum > 0.0 and value < minimum:
         logger.warning("ignoring %s=%r: must be at least %s; using %s", name, raw, minimum, default)
+        return default
+    # One token per minute at the slowest: if even that delay is not representable, the
+    # refusal maths below would produce infinity and math.ceil would raise instead of
+    # answering 429.
+    if not math.isfinite(60.0 / value):
+        logger.warning("ignoring %s=%r: the refill delay is not representable; using %s", name, raw, default)
         return default
     return value
 
