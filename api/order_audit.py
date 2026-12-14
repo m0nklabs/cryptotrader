@@ -218,6 +218,7 @@ async def replay_pending() -> int:
     whose result nobody knows. It is logged loudly and left alone -- guessing an
     outcome would be worse than admitting the gap.
     """
+
     async def _read() -> Any:
         pool = await _get_pool()
         async with pool.acquire() as conn:
