@@ -171,19 +171,15 @@ class TestSettings:
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """A burst under one token refuses every request outright."""
-        from api.ratelimit import _positive_number
+        """A burst under one token refuses every request; exactly one is legitimate."""
+        from api.ratelimit import _at_least_one
 
         monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_READ_BURST", "0.5")
+        assert _at_least_one("CRYPTOTRADER_RATE_LIMIT_READ_BURST", 120.0) == 120.0
 
-        assert (
-            _positive_number(
-                "CRYPTOTRADER_RATE_LIMIT_READ_BURST",
-                120.0,
-                minimum=1.0,
-            )
-            == 120.0
-        )
+        # A burst of one means "no burst", which is a valid thing to ask for.
+        monkeypatch.setenv("CRYPTOTRADER_RATE_LIMIT_READ_BURST", "1")
+        assert _at_least_one("CRYPTOTRADER_RATE_LIMIT_READ_BURST", 120.0) == 1.0
 
     def test_a_valid_override_is_used(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from api.ratelimit import _positive_number
