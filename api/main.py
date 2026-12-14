@@ -1376,7 +1376,8 @@ async def close_position(
         current_qty = current.qty if current is not None else Decimal("0")
         if current_qty != position.qty:
             await order_audit.abandon(
-                log_id, "the position changed while the close was being recorded",
+                log_id,
+                "the position changed while the close was being recorded",
             )
             raise HTTPException(
                 status_code=409,
