@@ -936,6 +936,24 @@ def _paper_order_fill_progress(order: PaperOrder) -> tuple[Decimal, Decimal, Dec
     return requested, filled, max(Decimal("0"), requested - filled)
 
 
+_close_locks: dict[str, Any] = {}
+_close_locks_guard = threading.Lock()
+
+
+def _position_close_lock(symbol: str) -> Any:
+    """One lock per symbol, so two closes cannot read the same quantity and both act.
+
+    Without it, both requests see the open position, both compute the same closing
+    quantity, and the second one flips the position instead of flattening it.
+    """
+    with _close_locks_guard:
+        lock = _close_locks.get(symbol)
+        if lock is None:
+            lock = asyncio.Lock()
+            _close_locks[symbol] = lock
+        return lock
+
+
 async def _begin_audit(
     actor: Actor,
     *,
@@ -1317,65 +1335,70 @@ async def close_position(
         HTTPException: If no position exists for the symbol.
     """
     executor = _get_paper_executor()
-    position = executor.get_position(symbol)
 
-    if position is None or position.qty == 0:
-        raise HTTPException(
-            status_code=404,
-            detail={"error": "not_found", "message": f"No open position for {symbol}"},
+    # Two concurrent closes would otherwise both read the same open quantity and submit
+    # it, turning a flatten into a reversal. The lock covers lookup, audit write and
+    # execution so the quantity that is audited is the quantity that was acted on.
+    async with _position_close_lock(symbol):
+        position = executor.get_position(symbol)
+
+        if position is None or position.qty == 0:
+            raise HTTPException(
+                status_code=404,
+                detail={"error": "not_found", "message": f"No open position for {symbol}"},
+            )
+
+        # Close position with opposite order
+        side: Literal["BUY", "SELL"] = "SELL" if position.qty > 0 else "BUY"
+        qty = abs(position.qty)
+
+        log_id = await _begin_audit(
+            actor,
+            event_type="CLOSED",
+            symbol=symbol,
+            side=side,
+            order_type="market",
+            quantity=qty,
         )
 
-    # Close position with opposite order
-    side: Literal["BUY", "SELL"] = "SELL" if position.qty > 0 else "BUY"
-    qty = abs(position.qty)
+        order = executor.execute_paper_order(
+            symbol=symbol,
+            side=side,
+            qty=qty,
+            order_type="market",
+            market_price=market_price,
+        )
 
-    log_id = await _begin_audit(
-        actor,
-        event_type="CLOSED",
-        symbol=symbol,
-        side="SELL",
-        order_type="market",
-        quantity=qty,
-    )
+        # Surface actual fill outcome so callers (UI, audit, reconciliation)
+        # can see when a close was only partial or missed entirely.
+        fill_status = order.status
+        fill_qty = order.fill_qty or Decimal("0")
+        remaining_qty = max(Decimal("0"), qty - fill_qty)
 
-    order = executor.execute_paper_order(
-        symbol=symbol,
-        side=side,
-        qty=qty,
-        order_type="market",
-        market_price=market_price,
-    )
+        if fill_status == "FILLED":
+            message = "Position closed"
+            success = True
+        elif fill_status == "PARTIAL":
+            message = f"Position partially closed: requested {qty}, filled {fill_qty}, remaining {remaining_qty}"
+            success = False
+        elif fill_status == "MISSED":
+            message = f"Position close missed; position unchanged for {symbol}"
+            success = False
+        else:
+            message = f"Position close returned status {fill_status}"
+            success = False
 
-    # Surface actual fill outcome so callers (UI, audit, reconciliation)
-    # can see when a close was only partial or missed entirely.
-    fill_status = order.status
-    fill_qty = order.fill_qty or Decimal("0")
-    remaining_qty = max(Decimal("0"), qty - fill_qty)
-
-    if fill_status == "FILLED":
-        message = "Position closed"
-        success = True
-    elif fill_status == "PARTIAL":
-        message = f"Position partially closed: requested {qty}, filled {fill_qty}, remaining {remaining_qty}"
-        success = False
-    elif fill_status == "MISSED":
-        message = f"Position close missed; position unchanged for {symbol}"
-        success = False
-    else:
-        message = f"Position close returned status {fill_status}"
-        success = False
-
-    response: dict[str, Any] = {
-        "success": success,
-        "message": message,
-        "close_order": _order_to_response(order),
-        "fill_status": fill_status,
-        "requested_qty": str(qty),
-        "filled_qty": str(fill_qty),
-        "remaining_qty": str(remaining_qty),
-    }
-    await order_audit.complete(log_id, order=order, event_type="CLOSED")
-    return response
+        response: dict[str, Any] = {
+            "success": success,
+            "message": message,
+            "close_order": _order_to_response(order),
+            "fill_status": fill_status,
+            "requested_qty": str(qty),
+            "filled_qty": str(fill_qty),
+            "remaining_qty": str(remaining_qty),
+        }
+        await order_audit.complete(log_id, order=order, event_type="CLOSED")
+        return response
 
 
 # =============================================================================

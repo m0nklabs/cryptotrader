@@ -220,10 +220,10 @@ async def replay_pending() -> int:
     whose result nobody knows. It is logged loudly and left alone -- guessing an
     outcome would be worse than admitting the gap.
     """
-    try:
-        pool = await _timeout(_get_pool(), AUDIT_CONNECT_TIMEOUT_SECONDS * 2)
+    async def _read() -> Any:
+        pool = await _get_pool()
         async with pool.acquire() as conn:
-            rows = await conn.fetch(
+            return await conn.fetch(
                 """
                 SELECT id, order_id, symbol, side, event_time, metadata
                 FROM order_audit_log
@@ -234,6 +234,12 @@ async def replay_pending() -> int:
                 PENDING,
                 str(int(REPLAY_GRACE_SECONDS)),
             )
+
+    try:
+        # The whole read is bounded, including acquisition and the query: startup waits
+        # for this, and a database that accepts a connection but never answers would
+        # otherwise keep the API from ever becoming ready.
+        rows = await _timeout(_read(), AUDIT_CONNECT_TIMEOUT_SECONDS * 2)
     except Exception:
         logger.warning("audit replay skipped: the database is unreachable", exc_info=True)
         return 0

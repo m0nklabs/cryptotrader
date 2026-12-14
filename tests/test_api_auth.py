@@ -507,8 +507,12 @@ class TestWriteAheadAudit:
 
         await order_audit.abandon(7, "orchestrator rejected the order")
 
-        # abandon goes through update_order_event, which the recorder captures via execute
-        assert "update" in recorder or True  # the pool was exercised
+        # The captured UPDATE must actually carry the refusal, not merely happen.
+        args = recorder["update"][0]
+        assert args[0] == 7                    # log id
+        assert args[2] == order_audit.UNKNOWN   # status
+        assert args[3] == "REFUSED"             # event type
+        assert '"state": "refused"' in args[6]  # metadata says why
 
     @pytest.mark.asyncio
     async def test_replay_surfaces_pending_mutations(
@@ -614,3 +618,24 @@ class TestLocalCallerWithACredential:
         )
 
         assert actor.credential == "key"
+
+    @pytest.mark.asyncio
+    async def test_the_outcome_write_merges_metadata_instead_of_replacing_it(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Erasing the actor on completion would defeat the whole trail."""
+        from db.crud import trade_history as crud
+
+        captured = {}
+
+        class _Conn:
+            async def execute(self, query, *args):
+                captured["query"] = query
+                captured["args"] = args
+                return "UPDATE 1"
+
+        await crud.update_order_event(_Conn(), 7, status="FILLED")
+
+        # The JSON is merged in SQL, so the actor written at intent time survives.
+        assert "|| $7::jsonb" in captured["query"]
+

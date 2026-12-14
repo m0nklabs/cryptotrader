@@ -258,7 +258,11 @@ async def update_order_event(
             event_type = COALESCE($4, event_type),
             filled_quantity = COALESCE($5, filled_quantity),
             avg_fill_price = COALESCE($6, avg_fill_price),
-            metadata = COALESCE($7, metadata)
+            metadata = CASE
+                WHEN $7::text IS NULL THEN metadata
+                WHEN metadata IS NULL THEN $7::text
+                ELSE (metadata::jsonb || $7::jsonb)::text
+            END
         WHERE id = $1
     """
     await conn.execute(
