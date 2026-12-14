@@ -19,7 +19,6 @@ Requirements:
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import os
@@ -35,7 +34,6 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Path
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-import asyncpg
 
 from api.auth import SCOPE_PAPER_WRITE, Actor, require_scope
 from api import order_audit

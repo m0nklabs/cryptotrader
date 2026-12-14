@@ -365,8 +365,13 @@ class TestWriteAheadAudit:
         from core.execution.paper import PaperOrder
 
         return PaperOrder(
-            order_id=42, symbol="BTCUSD", side="BUY", order_type="market",
-            qty=Decimal("0.5"), status="FILLED", fill_price=Decimal("100"),
+            order_id=42,
+            symbol="BTCUSD",
+            side="BUY",
+            order_type="market",
+            qty=Decimal("0.5"),
+            status="FILLED",
+            fill_price=Decimal("100"),
         )
 
     @staticmethod
@@ -400,7 +405,8 @@ class TestWriteAheadAudit:
 
     @pytest.mark.asyncio
     async def test_begin_records_the_actor_before_the_order_exists(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         from api import order_audit
 
@@ -425,7 +431,8 @@ class TestWriteAheadAudit:
 
     @pytest.mark.asyncio
     async def test_an_unwritable_audit_refuses_the_mutation(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         from api import order_audit
 
@@ -436,13 +443,17 @@ class TestWriteAheadAudit:
 
         with pytest.raises(order_audit.AuditUnavailable):
             await order_audit.begin(
-                self._actor(), event_type="CREATED", symbol="BTCUSD", side="BUY",
+                self._actor(),
+                event_type="CREATED",
+                symbol="BTCUSD",
+                side="BUY",
                 order_type="market",
             )
 
     @pytest.mark.asyncio
     async def test_a_failure_backs_off_instead_of_probing_per_request(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         from api import order_audit
 
@@ -457,7 +468,10 @@ class TestWriteAheadAudit:
         for _ in range(3):
             with pytest.raises(order_audit.AuditUnavailable):
                 await order_audit.begin(
-                    self._actor(), event_type="CREATED", symbol="BTCUSD", side="BUY",
+                    self._actor(),
+                    event_type="CREATED",
+                    symbol="BTCUSD",
+                    side="BUY",
                     order_type="market",
                 )
 
@@ -465,7 +479,8 @@ class TestWriteAheadAudit:
 
     @pytest.mark.asyncio
     async def test_complete_fills_in_the_outcome(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         from api import order_audit
 
@@ -475,13 +490,14 @@ class TestWriteAheadAudit:
         await order_audit.complete(7, order=self._order(), event_type="CREATED")
 
         args = recorder["update"][0]
-        assert args[0] == 7          # log id
-        assert args[1] == "42"       # real order id
-        assert args[2] == "FILLED"   # status
+        assert args[0] == 7  # log id
+        assert args[1] == "42"  # real order id
+        assert args[2] == "FILLED"  # status
 
     @pytest.mark.asyncio
     async def test_a_failed_outcome_write_does_not_undo_the_order(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         from api import order_audit
 
@@ -498,7 +514,8 @@ class TestWriteAheadAudit:
 
     @pytest.mark.asyncio
     async def test_abandon_marks_a_refused_mutation(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         from api import order_audit
 
@@ -516,7 +533,9 @@ class TestWriteAheadAudit:
 
     @pytest.mark.asyncio
     async def test_replay_surfaces_pending_mutations(
-        self, monkeypatch: pytest.MonkeyPatch, caplog,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog,
     ) -> None:
         from api import order_audit
 
@@ -528,11 +547,16 @@ class TestWriteAheadAudit:
                 return False
 
             async def fetch(self, *args, **kwargs):
-                return [{
-                    "id": 9, "order_id": "42", "symbol": "BTCUSD", "side": "BUY",
-                    "event_time": "2026-12-14T05:00:00Z",
-                    "metadata": '{"actor": "a33"}',
-                }]
+                return [
+                    {
+                        "id": 9,
+                        "order_id": "42",
+                        "symbol": "BTCUSD",
+                        "side": "BUY",
+                        "event_time": "2026-12-14T05:00:00Z",
+                        "metadata": '{"actor": "a33"}',
+                    }
+                ]
 
         class _Pool:
             def acquire(self):

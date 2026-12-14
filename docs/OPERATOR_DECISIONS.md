@@ -87,4 +87,3 @@ choice, not accidents.
 
 **Source:** the operator, answering a question in session-bf142a0c on 2026-12-13. Not
 relayed by another agent.
-
