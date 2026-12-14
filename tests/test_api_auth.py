@@ -490,9 +490,10 @@ class TestWriteAheadAudit:
         await order_audit.complete(7, order=self._order(), event_type="CREATED")
 
         args = recorder["update"][0]
-        assert args[0] == 7  # log id
-        assert args[1] == "42"  # real order id
-        assert args[2] == "FILLED"  # status
+        params = args[1:]  # execute(query, *params): the query is argument zero
+        assert params[0] == 7
+        assert params[1] == "42"  # real order id
+        assert params[2] == "FILLED"  # status
 
     @pytest.mark.asyncio
     async def test_a_failed_outcome_write_does_not_undo_the_order(
@@ -526,10 +527,11 @@ class TestWriteAheadAudit:
 
         # The captured UPDATE must actually carry the refusal, not merely happen.
         args = recorder["update"][0]
-        assert args[0] == 7  # log id
-        assert args[2] == order_audit.UNKNOWN  # status
-        assert args[3] == "REFUSED"  # event type
-        assert '"state": "refused"' in args[6]  # metadata says why
+        params = args[1:]  # execute(query, *params): the query is argument zero
+        assert params[0] == 7
+        assert params[2] == order_audit.UNKNOWN  # status
+        assert params[3] == "REFUSED"  # event type
+        assert '"state": "refused"' in params[6]  # metadata says why
 
     @pytest.mark.asyncio
     async def test_replay_surfaces_pending_mutations(
