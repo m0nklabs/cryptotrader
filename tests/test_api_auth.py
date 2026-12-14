@@ -535,7 +535,8 @@ class TestWriteAheadAudit:
 
     @pytest.mark.asyncio
     async def test_replay_runs_periodically_not_only_at_startup(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """A crash-and-restart inside the grace window must still be surfaced.
 
