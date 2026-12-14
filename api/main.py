@@ -1359,6 +1359,7 @@ async def close_position(
         # Close position with opposite order
         side: Literal["BUY", "SELL"] = "SELL" if position.qty > 0 else "BUY"
         qty = abs(position.qty)
+        close_qty = position.qty
 
         log_id = await _begin_audit(
             actor,
@@ -1372,9 +1373,12 @@ async def close_position(
         # The lock serializes closes, not plain orders: another POST /orders can move
         # this position while the audit write is in flight. Acting on the quantity we
         # read before that await would open a short instead of flattening a long.
+        # The comparison uses the captured value, not the position object: if the
+        # executor hands out its live position, reading position.qty again would compare
+        # a value with itself and never notice the change.
         current = executor.get_position(symbol)
         current_qty = current.qty if current is not None else Decimal("0")
-        if current_qty != position.qty:
+        if current_qty != close_qty:
             await order_audit.abandon(
                 log_id,
                 "the position changed while the close was being recorded",
@@ -1384,7 +1388,7 @@ async def close_position(
                 detail={
                     "error": "position_changed",
                     "message": (
-                        f"The {symbol} position changed from {position.qty} to {current_qty} "
+                        f"The {symbol} position changed from {close_qty} to {current_qty} "
                         "while this close was being recorded; re-read it and retry."
                     ),
                     "retryable": True,

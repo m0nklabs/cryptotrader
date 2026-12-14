@@ -534,6 +534,47 @@ class TestWriteAheadAudit:
         assert '"state": "refused"' in params[6]  # metadata says why
 
     @pytest.mark.asyncio
+    async def test_the_cursor_survives_a_sweep_that_hits_its_page_limit(
+        self, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A backlog larger than one sweep must continue, not restart at the top."""
+        from api import order_audit
+
+        row = {"id": 1, "order_id": "1", "symbol": "BTCUSD", "side": "BUY",
+               "event_time": "2026-12-14T05:00:00Z", "metadata": '{"actor": "a33"}'}
+        calls = []
+
+        class _Conn:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def fetch(self, *args):
+                calls.append(args)
+                return [row] * order_audit.REPLAY_PAGE_SIZE  # always a full page
+
+        class _Pool:
+            def acquire(self):
+                return _Conn()
+
+        async def _get_pool():
+            return _Pool()
+
+        monkeypatch.setattr(order_audit, "_get_pool", _get_pool)
+        monkeypatch.setattr(order_audit, "MAX_REPLAY_PAGES", 2)
+        monkeypatch.setattr(order_audit, "_replay_cursor", (None, 0))
+
+        await order_audit.replay_pending()
+
+        # The sweep hit its limit, so the next one must resume rather than restart.
+        assert order_audit._replay_cursor[0] is not None
+        first_cursor = calls[0][-3]
+        assert first_cursor is None
+        assert calls[1][-3] is not None
+
+    @pytest.mark.asyncio
     async def test_replay_pages_through_every_unresolved_intent(
         self,
         monkeypatch: pytest.MonkeyPatch,

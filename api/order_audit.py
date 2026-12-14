@@ -212,6 +212,10 @@ async def abandon(log_id: int, reason: str) -> None:
 
 REPLAY_INTERVAL_SECONDS = 300.0
 REPLAY_PAGE_SIZE = 200
+
+# Carried between bounded sweeps: without it every sweep restarts at the oldest page and
+# a backlog larger than one sweep's reach would never drain.
+_replay_cursor: tuple[Any, int] = (None, 0)
 # A ceiling on how much a single sweep may read, so a large backlog cannot stall the loop.
 MAX_REPLAY_PAGES = 50
 
@@ -243,9 +247,10 @@ async def replay_pending() -> int:
     so filtering on status alone would report healthy orders as lost mutations. It is logged loudly and left alone -- guessing an
     outcome would be worse than admitting the gap.
     """
+    global _replay_cursor
 
-    cursor_time = None
-    cursor_id = 0
+
+    cursor_time, cursor_id = _replay_cursor
 
     async def _read() -> Any:
         pool = await _get_pool()
@@ -270,6 +275,7 @@ async def replay_pending() -> int:
             )
 
     reported = 0
+    finished = False
 
     for _ in range(MAX_REPLAY_PAGES):
         try:
@@ -298,11 +304,19 @@ async def replay_pending() -> int:
         reported += len(rows)
 
         if len(rows) < REPLAY_PAGE_SIZE:
+            finished = True
             break
         # Reported rows stay unresolved, so without a cursor the next sweep would read the
-        # same oldest page and the 201st intent would never be seen.
+        # same oldest page and everything past it would never be seen.
         cursor_time = rows[-1]["event_time"]
         cursor_id = rows[-1]["id"]
+        _replay_cursor = (cursor_time, cursor_id)
+
+    if finished:
+        # Reached the end of the backlog: the next sweep starts from the beginning again.
+        _replay_cursor = (None, 0)
+    elif reported:
+        logger.error("replay stopped at its page limit; continuing from the cursor next sweep")
 
     if reported:
         logger.error("%d mutation(s) await manual reconciliation", reported)
