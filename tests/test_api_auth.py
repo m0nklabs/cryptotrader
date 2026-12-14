@@ -526,9 +526,9 @@ class TestWriteAheadAudit:
 
         # The captured UPDATE must actually carry the refusal, not merely happen.
         args = recorder["update"][0]
-        assert args[0] == 7                    # log id
-        assert args[2] == order_audit.UNKNOWN   # status
-        assert args[3] == "REFUSED"             # event type
+        assert args[0] == 7  # log id
+        assert args[2] == order_audit.UNKNOWN  # status
+        assert args[3] == "REFUSED"  # event type
         assert '"state": "refused"' in args[6]  # metadata says why
 
     @pytest.mark.asyncio
@@ -645,7 +645,8 @@ class TestLocalCallerWithACredential:
 
     @pytest.mark.asyncio
     async def test_the_outcome_write_merges_metadata_instead_of_replacing_it(
-        self, monkeypatch: pytest.MonkeyPatch,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """Erasing the actor on completion would defeat the whole trail."""
         from db.crud import trade_history as crud
@@ -662,4 +663,3 @@ class TestLocalCallerWithACredential:
 
         # The JSON is merged in SQL, so the actor written at intent time survives.
         assert "|| $7::jsonb" in captured["query"]
-
