@@ -401,11 +401,13 @@ class TestHandlersWriteTheAudit:
         async def _begin(actor, **kwargs):
             # Both identity fields are captured: a route that passed the wrong actor, or
             # lost the credential, must fail these tests.
-            recorded["begin"].append({
-                "actor": getattr(actor, "name", "?"),
-                "credential": getattr(actor, "credential", "?"),
-                **kwargs,
-            })
+            recorded["begin"].append(
+                {
+                    "actor": getattr(actor, "name", "?"),
+                    "credential": getattr(actor, "credential", "?"),
+                    **kwargs,
+                }
+            )
             return 99
 
         async def _complete(log_id, **kwargs):
