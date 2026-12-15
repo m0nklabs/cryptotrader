@@ -448,6 +448,9 @@ class TestHandlersWriteTheAudit:
         assert intent["credential"] == "key"
         assert calls["complete"], "the outcome was never recorded"
         assert calls["complete"][0]["log_id"] == 99
+        # The outcome must point at the order the response reported, not some other id.
+        recorded_order = calls["complete"][0]["order"]
+        assert str(recorded_order.order_id) == str(response.json()["order"]["order_id"])
         assert not calls["abandon"]
 
     def test_cancelling_an_order_records_the_cancellation(
@@ -469,6 +472,7 @@ class TestHandlersWriteTheAudit:
         assert calls["begin"][0]["actor"] == "a33"
         assert calls["begin"][0]["credential"] == "key"
         assert calls["complete"][0]["event_type"] == "CANCELLED"
+        assert str(calls["complete"][0]["order"].order_id) == str(order_id)
 
     def test_closing_a_position_records_the_close(
         self,
@@ -494,6 +498,10 @@ class TestHandlersWriteTheAudit:
         # closing a long executes a SELL; the record must say so
         assert calls["begin"][0]["side"] == "SELL"
         assert calls["complete"][0]["event_type"] == "CLOSED"
+        # the close's outcome must belong to the closing order the response returned
+        assert str(calls["complete"][0]["order"].order_id) == str(
+            response.json()["close_order"]["order_id"]
+        )
 
 
 class TestWriteAheadAudit:
