@@ -501,9 +501,7 @@ class TestHandlersWriteTheAudit:
         assert calls["begin"][0]["side"] == "SELL"
         assert calls["complete"][0]["event_type"] == "CLOSED"
         # the close's outcome must belong to the closing order the response returned
-        assert str(calls["complete"][0]["order"].order_id) == str(
-            response.json()["close_order"]["order_id"]
-        )
+        assert str(calls["complete"][0]["order"].order_id) == str(response.json()["close_order"]["order_id"])
 
 
 class TestWriteAheadAudit:
