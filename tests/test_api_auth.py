@@ -425,7 +425,9 @@ class TestHandlersWriteTheAudit:
         return TestClient(app, client=self.REMOTE), {"Authorization": f"Bearer {presented}"}
 
     def test_placing_an_order_records_the_intent_and_the_outcome(
-        self, monkeypatch: pytest.MonkeyPatch, calls: dict,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        calls: dict,
     ) -> None:
         client, headers = self._client(monkeypatch)
 
@@ -442,7 +444,9 @@ class TestHandlersWriteTheAudit:
         assert not calls["abandon"]
 
     def test_cancelling_an_order_records_the_cancellation(
-        self, monkeypatch: pytest.MonkeyPatch, calls: dict,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        calls: dict,
     ) -> None:
         client, headers = self._client(monkeypatch)
         # A resting limit order: a market order fills at once and cannot be cancelled.
@@ -458,7 +462,9 @@ class TestHandlersWriteTheAudit:
         assert calls["complete"][0]["event_type"] == "CANCELLED"
 
     def test_closing_a_position_records_the_close(
-        self, monkeypatch: pytest.MonkeyPatch, calls: dict,
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        calls: dict,
     ) -> None:
         client, headers = self._client(monkeypatch)
         placed = client.post("/orders", headers=headers, json=self.ORDER)
@@ -467,7 +473,9 @@ class TestHandlersWriteTheAudit:
         calls["complete"].clear()
 
         response = client.post(
-            "/positions/BTCUSD/close", headers=headers, params={"market_price": "51000"},
+            "/positions/BTCUSD/close",
+            headers=headers,
+            params={"market_price": "51000"},
         )
 
         assert response.status_code == 200
