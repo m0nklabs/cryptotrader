@@ -223,4 +223,3 @@ def test_a_refused_request_releases_its_reservation(monkeypatch: pytest.MonkeyPa
     assert retried.status_code == 409
     assert retried.json()["detail"]["error"] == "safety_check_failed"
     assert idempotency.reserve("a33", "order-2", "unused")[0] == "proceed"
-
