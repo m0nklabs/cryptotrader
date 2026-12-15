@@ -20,6 +20,11 @@ Send an optional `client_order_id` in the request body:
 - **The same id with a different request** (symbol, side, quantity, type or price)
   returns `409` with `{"error": "idempotency_conflict"}`, instead of silently returning
   the first order for a different intent.
+- **The same id while the first request is still in flight** returns `409` with
+  `{"error": "idempotency_in_progress", "retryable": true}`. The id is claimed before
+  anything executes, so two concurrent requests cannot both place an order; the loser
+  retries and then sees either the original order or the conflict. A failed attempt
+  releases the claim, so a rejected order does not block its id forever.
 - **The scope is the client**: two credentials may use the same id without colliding.
   A loopback caller without a key is its own client.
 - **Without a `client_order_id` nothing changes** — behaviour is exactly as before.

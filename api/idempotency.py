@@ -17,6 +17,9 @@ from decimal import Decimal
 
 # (client, client_order_id) -> (order_id, request fingerprint)
 _entries: dict[tuple[str, str], tuple[int, str]] = {}
+# Identifiers currently being executed: (client, id) -> (token, fingerprint)
+_pending: dict[tuple[str, str], tuple[object, str]] = {}
+_PENDING = object()
 _lock = threading.Lock()
 
 
@@ -51,17 +54,62 @@ def fingerprint(
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
 
 
-def lookup(client_id: str, client_order_id: str) -> tuple[int, str] | None:
+def reserve(client_id: str, client_order_id: str, request_fingerprint: str) -> tuple[str, object]:
+    """Claim the identifier before anything is executed.
+
+    A plain lookup is not enough: two concurrent requests would both find nothing and
+    both place an order. The claim is made atomically here, so exactly one request can
+    proceed and the other learns what happened to it.
+
+    Returns one of:
+      ("proceed", token)  the caller owns the identifier and must remember or release it
+      ("replay", order_id) the request already succeeded with this exact body
+      ("conflict", None)   the id was used for a different request
+      ("busy", None)       another request with this id is in flight right now
+    """
+    key = (client_id, client_order_id)
     with _lock:
-        return _entries.get((client_id, client_order_id))
+        # A claim in flight is checked first: it is not in _entries until it succeeds.
+        pending = _pending.get(key)
+        if pending is not None:
+            return ("busy", None) if pending[1] == request_fingerprint else ("conflict", None)
+        entry = _entries.get(key)
+        if entry is None:
+            token = object()
+            _pending[key] = (token, request_fingerprint)
+            return "proceed", token
+        order_id, seen_fingerprint = entry
+        if seen_fingerprint != request_fingerprint:
+            return "conflict", None
+        return "replay", order_id
 
 
-def remember(client_id: str, client_order_id: str, order_id: int, request_fingerprint: str) -> None:
+def remember(token: object, client_order_id: str, client_id: str, order_id: int, request_fingerprint: str) -> None:
+    key = (client_id, client_order_id)
     with _lock:
-        _entries[(client_id, client_order_id)] = (order_id, request_fingerprint)
+        pending = _pending.get(key)
+        if pending is not None and pending[0] is token:
+            del _pending[key]
+            _entries[key] = (order_id, request_fingerprint)
+
+
+def release(token: object, client_id: str, client_order_id: str) -> None:
+    """Give the identifier back after a failed attempt, so the caller may retry."""
+    key = (client_id, client_order_id)
+    with _lock:
+        pending = _pending.get(key)
+        if pending is not None and pending[0] is token:
+            del _pending[key]
+
+
+def forget(client_id: str, client_order_id: str) -> None:
+    """Drop a recorded entry whose order the executor can no longer produce."""
+    with _lock:
+        _entries.pop((client_id, client_order_id), None)
 
 
 def reset_state() -> None:
     """Clear the registry; used by tests."""
     with _lock:
         _entries.clear()
+        _pending.clear()

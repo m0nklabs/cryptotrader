@@ -1102,6 +1102,7 @@ async def place_order(
     # This runs before cooldown, audit and execution so a replay changes nothing.
     idempotency_key: tuple[str, str] | None = None
     request_fingerprint = ""
+    reservation: object | None = None
     if request.client_order_id:
         client_id = actor.name if actor.credential == "key" else "loopback"
         idempotency_key = (client_id, request.client_order_id)
@@ -1113,23 +1114,41 @@ async def place_order(
             request.limit_price,
             request.market_price,
         )
-        seen = idempotency.lookup(*idempotency_key)
-        if seen is not None:
-            seen_order_id, seen_fingerprint = seen
-            if seen_fingerprint != request_fingerprint:
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "error": "idempotency_conflict",
-                        "message": (
-                            f"client_order_id {request.client_order_id!r} was already used "
-                            "with a different order; use a new id for a different order."
-                        ),
-                    },
-                )
-            existing = _get_paper_executor().get_order(seen_order_id)
+        # Claim the id atomically: two concurrent requests with the same key must not
+        # both find nothing and both place an order.
+        outcome, detail = idempotency.reserve(*idempotency_key, request_fingerprint)
+        if outcome == "conflict":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "idempotency_conflict",
+                    "message": (
+                        f"client_order_id {request.client_order_id!r} was already used "
+                        "with a different order; use a new id for a different order."
+                    ),
+                },
+            )
+        if outcome == "busy":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "idempotency_in_progress",
+                    "message": (
+                        f"a request with client_order_id {request.client_order_id!r} is "
+                        "already being processed; retry shortly to read its outcome."
+                    ),
+                    "retryable": True,
+                },
+            )
+        if outcome == "replay":
+            existing = _get_paper_executor().get_order(int(detail))
             if existing is not None:
                 return {"success": True, "order": _order_to_response(existing)}
+            # The recorded order is gone (the executor no longer holds it), so the id is
+            # free again: claim it and place the order the caller is asking for.
+            idempotency.forget(*idempotency_key)
+            outcome, detail = idempotency.reserve(*idempotency_key, request_fingerprint)
+        reservation = detail if outcome == "proceed" else None
 
     # Run cooldown and signal dedup checks before gating — preserves the
     # historical "trade_history gets a record even on rejected orders"
@@ -1215,9 +1234,12 @@ async def place_order(
         trade_history = _get_trade_history()
         trade_history.add_trade(request.symbol, datetime.now(timezone.utc))
 
-        if idempotency_key is not None:
+        if idempotency_key is not None and reservation is not None:
             order.client_order_id = request.client_order_id
-            idempotency.remember(*idempotency_key, order.order_id, request_fingerprint)
+            idempotency.remember(
+                reservation, idempotency_key[1], idempotency_key[0], order.order_id, request_fingerprint,
+            )
+            reservation = None  # recorded; nothing left to release
 
         await order_audit.complete(log_id, order=order, event_type="CREATED")
         return {"success": True, "order": _order_to_response(order)}
@@ -1231,6 +1253,10 @@ async def place_order(
             status_code=400,
             detail={"error": "validation_error", "message": str(e)},
         ) from e
+    finally:
+        # A failed attempt gives the id back so the caller can retry with it.
+        if reservation is not None and idempotency_key is not None:
+            idempotency.release(reservation, *idempotency_key)
 
 
 @app.get("/orders")

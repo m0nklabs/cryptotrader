@@ -146,3 +146,53 @@ def test_quantities_differing_past_the_decimal_precision_are_a_conflict() -> Non
         None,
         None,
     )
+
+
+def test_two_concurrent_claims_cannot_both_proceed() -> None:
+    """A lookup alone lets both requests through; the claim must be atomic."""
+    import threading
+
+    from api import idempotency
+
+    a = idempotency.fingerprint("BTCUSD", "BUY", __import__("decimal").Decimal("1"), "market", None, None)
+    b = idempotency.fingerprint("ETHUSD", "SELL", __import__("decimal").Decimal("2"), "market", None, None)
+
+    outcomes: list[str] = []
+    barrier = threading.Barrier(2)
+
+    def claim(fp: str) -> None:
+        barrier.wait()
+        outcomes.append(idempotency.reserve("a33", "dup", fp)[0])
+
+    threads = [threading.Thread(target=claim, args=(fp,)) for fp in (a, b)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert sorted(outcomes) == ["conflict", "proceed"], outcomes
+
+
+def test_a_second_request_while_the_first_is_in_flight_is_told_to_retry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from api import idempotency
+
+    client, headers = _client_with(monkeypatch)
+    fingerprint = idempotency.fingerprint(
+        ORDER["symbol"], ORDER["side"], __import__("decimal").Decimal(ORDER["qty"]),
+        ORDER["order_type"], None, __import__("decimal").Decimal(ORDER["market_price"]),
+    )
+    outcome, token = idempotency.reserve("a33", "order-1", fingerprint)
+    assert outcome == "proceed"
+
+    try:
+        response = client.post("/orders", headers=headers, json=ORDER)
+        assert response.status_code == 409
+        assert response.json()["detail"]["error"] == "idempotency_in_progress"
+    finally:
+        idempotency.release(token, "a33", "order-1")
+
+    # once released, the same request goes through
+    assert client.post("/orders", headers=headers, json=ORDER).status_code == 200
+
