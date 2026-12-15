@@ -139,6 +139,10 @@ def test_quantities_differing_past_the_decimal_precision_are_a_conflict() -> Non
     assert first != second
     # trailing zeros must not change the request: 1.10 and 1.1 are the same order
     assert fingerprint("BTCUSD", "BUY", Decimal("1.10"), "market", None, None) == fingerprint(
-        "BTCUSD", "BUY", Decimal("1.1"), "market", None, None,
+        "BTCUSD",
+        "BUY",
+        Decimal("1.1"),
+        "market",
+        None,
+        None,
     )
-
