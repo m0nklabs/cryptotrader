@@ -337,6 +337,173 @@ class TestEnforcementOverHttp:
         assert response.json()["detail"]["error"] == "scope_missing"
 
 
+class TestHandlersWriteTheAudit:
+    """The routes must call the audit writer, not merely have one.
+
+    The writer's own tests would stay green if the three await lines in api/main.py
+    were deleted, and every mutation would silently stop being recorded. These go
+    through the real app with a real credential and record what the routes asked for.
+    """
+
+    REMOTE = ("203.0.113.5", 49152)
+    ORDER = {
+        "symbol": "BTCUSD",
+        "side": "BUY",
+        "qty": "1.0",
+        "order_type": "market",
+        "market_price": "50000",
+    }
+    RESTING = {
+        "symbol": "BTCUSD",
+        "side": "BUY",
+        "qty": "1.0",
+        "order_type": "limit",
+        "limit_price": "49000",
+    }
+
+    @pytest.fixture(autouse=True)
+    def _clean_executor(self):
+        """Every test starts from an empty book, as the paper-trading suite does."""
+        from api.main import _get_paper_executor
+
+        from api.main import (
+            _automation_config,
+            _cooldown_check,
+            _get_signal_dedup,
+            _get_trade_history,
+        )
+
+        executor = _get_paper_executor()
+        executor._orders.clear()
+        executor._positions.clear()
+        executor._last_prices.clear()
+        executor._order_book._orders.clear()
+        executor._next_order_id = 1
+
+        # The cooldown and dedup state is shared across the app, so an order placed by
+        # the previous test would otherwise be refused as a duplicate signal.
+        th = _get_trade_history()
+        th.trades.clear()
+        if _cooldown_check is not None:
+            _cooldown_check.__dict__.clear()
+            _cooldown_check.__dict__["config"] = _automation_config
+            _cooldown_check.__dict__["trade_history"] = th
+        dedup = _get_signal_dedup()
+        if hasattr(dedup, "last_signal") and dedup.last_signal is not None:
+            dedup.last_signal.clear()
+
+    @pytest.fixture
+    def calls(self, monkeypatch: pytest.MonkeyPatch):
+        from api import order_audit
+
+        recorded: dict[str, list] = {"begin": [], "complete": [], "abandon": []}
+
+        async def _begin(actor, **kwargs):
+            # Both identity fields are captured: a route that passed the wrong actor, or
+            # lost the credential, must fail these tests.
+            recorded["begin"].append(
+                {
+                    "actor": getattr(actor, "name", "?"),
+                    "credential": getattr(actor, "credential", "?"),
+                    **kwargs,
+                }
+            )
+            return 99
+
+        async def _complete(log_id, **kwargs):
+            recorded["complete"].append({"log_id": log_id, **kwargs})
+            return None
+
+        async def _abandon(log_id, reason):
+            recorded["abandon"].append({"log_id": log_id, "reason": reason})
+            return None
+
+        monkeypatch.setattr(order_audit, "begin", _begin)
+        monkeypatch.setattr(order_audit, "complete", _complete)
+        monkeypatch.setattr(order_audit, "abandon", _abandon)
+        return recorded
+
+    def _client(self, monkeypatch: pytest.MonkeyPatch):
+        from fastapi.testclient import TestClient
+
+        from api.main import app
+
+        presented, entry = key_env()
+        monkeypatch.setenv(ENV_VAR, entry)
+        return TestClient(app, client=self.REMOTE), {"Authorization": f"Bearer {presented}"}
+
+    def test_placing_an_order_records_the_intent_and_the_outcome(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        calls: dict,
+    ) -> None:
+        client, headers = self._client(monkeypatch)
+
+        response = client.post("/orders", headers=headers, json=self.ORDER)
+
+        assert response.status_code == 200
+        assert calls["begin"], "the route never asked to record the order"
+        intent = calls["begin"][0]
+        assert intent["event_type"] == "CREATED"
+        assert intent["symbol"] == "BTCUSD"
+        assert intent["actor"] == "a33"
+        assert intent["credential"] == "key"
+        assert calls["complete"], "the outcome was never recorded"
+        assert calls["complete"][0]["log_id"] == 99
+        # The outcome must point at the order the response reported, not some other id.
+        recorded_order = calls["complete"][0]["order"]
+        assert str(recorded_order.order_id) == str(response.json()["order"]["order_id"])
+        assert not calls["abandon"]
+
+    def test_cancelling_an_order_records_the_cancellation(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        calls: dict,
+    ) -> None:
+        client, headers = self._client(monkeypatch)
+        # A resting limit order: a market order fills at once and cannot be cancelled.
+        placed = client.post("/orders", headers=headers, json=self.RESTING)
+        order_id = placed.json()["order"]["order_id"]
+        calls["begin"].clear()
+        calls["complete"].clear()
+
+        response = client.delete(f"/orders/{order_id}", headers=headers)
+
+        assert response.status_code == 200
+        assert calls["begin"][0]["event_type"] == "CANCELLED"
+        assert calls["begin"][0]["actor"] == "a33"
+        assert calls["begin"][0]["credential"] == "key"
+        assert calls["complete"][0]["event_type"] == "CANCELLED"
+        assert str(calls["complete"][0]["order"].order_id) == str(order_id)
+
+    def test_closing_a_position_records_the_close(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        calls: dict,
+    ) -> None:
+        client, headers = self._client(monkeypatch)
+        placed = client.post("/orders", headers=headers, json=self.ORDER)
+        assert placed.status_code == 200
+        calls["begin"].clear()
+        calls["complete"].clear()
+
+        response = client.post(
+            "/positions/BTCUSD/close",
+            headers=headers,
+            params={"market_price": "51000"},
+        )
+
+        assert response.status_code == 200
+        assert calls["begin"][0]["event_type"] == "CLOSED"
+        assert calls["begin"][0]["actor"] == "a33"
+        assert calls["begin"][0]["credential"] == "key"
+        # closing a long executes a SELL; the record must say so
+        assert calls["begin"][0]["side"] == "SELL"
+        assert calls["complete"][0]["event_type"] == "CLOSED"
+        # the close's outcome must belong to the closing order the response returned
+        assert str(calls["complete"][0]["order"].order_id) == str(response.json()["close_order"]["order_id"])
+
+
 class TestWriteAheadAudit:
     """The record is written before the mutation, or the mutation does not happen.
 
