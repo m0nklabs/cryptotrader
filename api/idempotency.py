@@ -20,6 +20,24 @@ _entries: dict[tuple[str, str], tuple[int, str]] = {}
 _lock = threading.Lock()
 
 
+def _canonical(value: Decimal | None) -> str:
+    """The exact value with trailing zeros stripped, never rounded.
+
+    ``Decimal.normalize()`` rounds to the context precision (28 digits by default), so
+    two quantities that differ only past that precision would produce the same string
+    and a reused key would return the wrong order instead of a conflict.
+    """
+    if value is None:
+        return ""
+    sign, digits, exponent = Decimal(value).as_tuple()
+    digits_list = list(digits)
+    while len(digits_list) > 1 and digits_list[-1] == 0:
+        digits_list.pop()
+        exponent += 1
+    body = "".join(str(d) for d in digits_list)
+    return f"{'-' if sign else ''}{body}e{exponent}"
+
+
 def fingerprint(
     symbol: str,
     side: str,
@@ -29,7 +47,7 @@ def fingerprint(
     market_price: Decimal | None,
 ) -> str:
     """A stable digest of the request, so a reused key with a different body is caught."""
-    parts = [symbol, side, str(Decimal(qty).normalize()), order_type, str(limit_price), str(market_price)]
+    parts = [symbol, side, _canonical(qty), order_type, _canonical(limit_price), _canonical(market_price)]
     return hashlib.sha256("|".join(parts).encode()).hexdigest()
 
 

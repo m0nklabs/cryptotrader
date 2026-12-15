@@ -1033,6 +1033,8 @@ def _order_to_response(order: PaperOrder) -> dict[str, Any]:
         fill_ratio = (filled_qty / requested_qty).quantize(Decimal("0.0001"))
     return {
         "order_id": order.order_id,
+        # Echoed so a client can correlate its retry with the order it created.
+        "client_order_id": order.client_order_id,
         "mode": PAPER_ORDER_MODE,
         "symbol": order.symbol,
         "side": order.side,
@@ -1214,6 +1216,7 @@ async def place_order(
         trade_history.add_trade(request.symbol, datetime.now(timezone.utc))
 
         if idempotency_key is not None:
+            order.client_order_id = request.client_order_id
             idempotency.remember(*idempotency_key, order.order_id, request_fingerprint)
 
         await order_audit.complete(log_id, order=order, event_type="CREATED")

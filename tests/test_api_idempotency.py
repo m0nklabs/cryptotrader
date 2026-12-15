@@ -106,3 +106,39 @@ def test_an_order_without_a_key_is_still_placed_every_time(monkeypatch: pytest.M
     assert first.status_code == 200
     assert second.status_code == 200
     assert first.json()["order"]["order_id"] != second.json()["order"]["order_id"]
+
+
+def test_the_id_is_echoed_on_creation_and_replay(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, headers = _client_with(monkeypatch)
+
+    created = client.post("/orders", headers=headers, json=ORDER)
+    replayed = client.post("/orders", headers=headers, json=ORDER)
+
+    assert created.json()["order"]["client_order_id"] == "order-1"
+    assert replayed.json()["order"]["client_order_id"] == "order-1"
+
+    # and the order stays retrievable by id with the same field
+    order_id = created.json()["order"]["order_id"]
+    fetched = client.get(f"/orders/{order_id}", headers=headers)
+    assert fetched.status_code == 200
+    assert fetched.json()["client_order_id"] == "order-1"
+
+
+def test_quantities_differing_past_the_decimal_precision_are_a_conflict() -> None:
+    """Decimal.normalize() rounds at 28 digits, which made two quantities collide."""
+    from decimal import Decimal
+
+    from api.idempotency import fingerprint
+
+    a = Decimal("1.0000000000000000000000000000000000000001")
+    b = Decimal("1.0000000000000000000000000000000000000002")
+
+    first = fingerprint("BTCUSD", "BUY", a, "market", None, Decimal("50000"))
+    second = fingerprint("BTCUSD", "BUY", b, "market", None, Decimal("50000"))
+
+    assert first != second
+    # trailing zeros must not change the request: 1.10 and 1.1 are the same order
+    assert fingerprint("BTCUSD", "BUY", Decimal("1.10"), "market", None, None) == fingerprint(
+        "BTCUSD", "BUY", Decimal("1.1"), "market", None, None,
+    )
+
