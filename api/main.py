@@ -1237,7 +1237,11 @@ async def place_order(
         if idempotency_key is not None and reservation is not None:
             order.client_order_id = request.client_order_id
             idempotency.remember(
-                reservation, idempotency_key[1], idempotency_key[0], order.order_id, request_fingerprint,
+                reservation,
+                idempotency_key[1],
+                idempotency_key[0],
+                order.order_id,
+                request_fingerprint,
             )
             reservation = None  # recorded; nothing left to release
 

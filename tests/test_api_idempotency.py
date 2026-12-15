@@ -180,8 +180,12 @@ def test_a_second_request_while_the_first_is_in_flight_is_told_to_retry(
 
     client, headers = _client_with(monkeypatch)
     fingerprint = idempotency.fingerprint(
-        ORDER["symbol"], ORDER["side"], __import__("decimal").Decimal(ORDER["qty"]),
-        ORDER["order_type"], None, __import__("decimal").Decimal(ORDER["market_price"]),
+        ORDER["symbol"],
+        ORDER["side"],
+        __import__("decimal").Decimal(ORDER["qty"]),
+        ORDER["order_type"],
+        None,
+        __import__("decimal").Decimal(ORDER["market_price"]),
     )
     outcome, token = idempotency.reserve("a33", "order-1", fingerprint)
     assert outcome == "proceed"
@@ -195,4 +199,3 @@ def test_a_second_request_while_the_first_is_in_flight_is_told_to_retry(
 
     # once released, the same request goes through
     assert client.post("/orders", headers=headers, json=ORDER).status_code == 200
-
