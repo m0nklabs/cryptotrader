@@ -399,7 +399,13 @@ class TestHandlersWriteTheAudit:
         recorded: dict[str, list] = {"begin": [], "complete": [], "abandon": []}
 
         async def _begin(actor, **kwargs):
-            recorded["begin"].append({"actor": getattr(actor, "name", "?"), **kwargs})
+            # Both identity fields are captured: a route that passed the wrong actor, or
+            # lost the credential, must fail these tests.
+            recorded["begin"].append({
+                "actor": getattr(actor, "name", "?"),
+                "credential": getattr(actor, "credential", "?"),
+                **kwargs,
+            })
             return 99
 
         async def _complete(log_id, **kwargs):
@@ -439,6 +445,7 @@ class TestHandlersWriteTheAudit:
         assert intent["event_type"] == "CREATED"
         assert intent["symbol"] == "BTCUSD"
         assert intent["actor"] == "a33"
+        assert intent["credential"] == "key"
         assert calls["complete"], "the outcome was never recorded"
         assert calls["complete"][0]["log_id"] == 99
         assert not calls["abandon"]
@@ -459,6 +466,8 @@ class TestHandlersWriteTheAudit:
 
         assert response.status_code == 200
         assert calls["begin"][0]["event_type"] == "CANCELLED"
+        assert calls["begin"][0]["actor"] == "a33"
+        assert calls["begin"][0]["credential"] == "key"
         assert calls["complete"][0]["event_type"] == "CANCELLED"
 
     def test_closing_a_position_records_the_close(
@@ -480,6 +489,8 @@ class TestHandlersWriteTheAudit:
 
         assert response.status_code == 200
         assert calls["begin"][0]["event_type"] == "CLOSED"
+        assert calls["begin"][0]["actor"] == "a33"
+        assert calls["begin"][0]["credential"] == "key"
         # closing a long executes a SELL; the record must say so
         assert calls["begin"][0]["side"] == "SELL"
         assert calls["complete"][0]["event_type"] == "CLOSED"
