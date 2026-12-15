@@ -199,3 +199,28 @@ def test_a_second_request_while_the_first_is_in_flight_is_told_to_retry(
 
     # once released, the same request goes through
     assert client.post("/orders", headers=headers, json=ORDER).status_code == 200
+
+
+def test_a_refused_request_releases_its_reservation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A safety veto must not leave the id reserved for the rest of the process's life."""
+    from api import idempotency
+
+    client, headers = _client_with(monkeypatch)
+
+    # First request succeeds and records the id.
+    assert client.post("/orders", headers=headers, json=ORDER).status_code == 200
+
+    # A second id whose request is vetoed by the cooldown layer: same symbol twice with
+    # a fresh key is refused, and that id must be free again.
+    fresh = dict(ORDER, client_order_id="order-2")
+    refused = client.post("/orders", headers=headers, json=fresh)
+    assert refused.status_code == 409
+    assert refused.json()["detail"]["error"] == "safety_check_failed"
+
+    # If the refusal leaked the reservation, this retry would answer
+    # idempotency_in_progress instead of being evaluated again.
+    retried = client.post("/orders", headers=headers, json=fresh)
+    assert retried.status_code == 409
+    assert retried.json()["detail"]["error"] == "safety_check_failed"
+    assert idempotency.reserve("a33", "order-2", "unused")[0] == "proceed"
+

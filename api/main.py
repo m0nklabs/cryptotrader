@@ -1153,29 +1153,33 @@ async def place_order(
     # Run cooldown and signal dedup checks before gating — preserves the
     # historical "trade_history gets a record even on rejected orders"
     # behaviour relied on by the trade-history tests.
-    safety = _run_cooldown_and_dedup(request.symbol, request.side)
-    if safety is not None and not safety.ok:
-        trade_history = _get_trade_history()
-        trade_history.add_trade(request.symbol, datetime.now(timezone.utc))
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "safety_check_failed",
-                "message": safety.reason,
-            },
+    # Everything after the claim runs inside this try: a safety veto or an audit failure
+    # must release the reservation, or that id would answer idempotency_in_progress
+    # forever.
+    log_id: int | None = None
+    try:
+        safety = _run_cooldown_and_dedup(request.symbol, request.side)
+        if safety is not None and not safety.ok:
+            trade_history = _get_trade_history()
+            trade_history.add_trade(request.symbol, datetime.now(timezone.utc))
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "safety_check_failed",
+                    "message": safety.reason,
+                },
+            )
+
+        log_id = await _begin_audit(
+            actor,
+            event_type="CREATED",
+            symbol=request.symbol,
+            side=request.side,
+            order_type=request.order_type,
+            quantity=request.qty,
+            limit_price=request.limit_price,
         )
 
-    log_id = await _begin_audit(
-        actor,
-        event_type="CREATED",
-        symbol=request.symbol,
-        side=request.side,
-        order_type=request.order_type,
-        quantity=request.qty,
-        limit_price=request.limit_price,
-    )
-
-    try:
         executor = _get_paper_executor()  # orchestrator's paper_executor
         orch = _get_orchestrator()
 
@@ -1249,10 +1253,12 @@ async def place_order(
         return {"success": True, "order": _order_to_response(order)}
 
     except HTTPException as exc:
-        await order_audit.abandon(log_id, f"{exc.status_code}: {exc.detail}")
+        if log_id is not None:
+            await order_audit.abandon(log_id, f"{exc.status_code}: {exc.detail}")
         raise
     except ValueError as e:
-        await order_audit.abandon(log_id, str(e))
+        if log_id is not None:
+            await order_audit.abandon(log_id, str(e))
         raise HTTPException(
             status_code=400,
             detail={"error": "validation_error", "message": str(e)},
