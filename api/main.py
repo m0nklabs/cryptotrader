@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 
 from api.auth import SCOPE_PAPER_WRITE, Actor, require_scope
-from api import order_audit
+from api import idempotency, order_audit
 from api.candle_stream import get_candle_stream_service
 from api.ratelimit import InboundRateLimitMiddleware
 from core.execution.paper import PaperExecutor, PaperOrder, PaperPosition
@@ -139,7 +139,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="CryptoTrader API",
     description="API for candles, health checks, ingestion status, and paper trading",
-    version="1.1.0",
+    version="1.2.0",
     lifespan=lifespan,
 )
 
@@ -909,6 +909,15 @@ class OrderRequest(BaseModel):
     qty: Decimal = Field(..., gt=0, description="Order quantity")
     limit_price: Optional[Decimal] = Field(None, gt=0, description="Limit price (required for limit orders)")
     market_price: Optional[Decimal] = Field(None, gt=0, description="Current market price (required for market orders)")
+    client_order_id: Optional[str] = Field(
+        None,
+        min_length=1,
+        max_length=128,
+        description=(
+            "Caller-supplied idempotency key. A repeat with the same id from the same "
+            "client returns the original order instead of placing a second one."
+        ),
+    )
 
 
 class PositionResponse(BaseModel):
@@ -1087,6 +1096,39 @@ async def place_order(
     Raises:
         HTTPException: If order validation or safety checks fail.
     """
+    # A retry with the same client_order_id is a no-op that returns the original order.
+    # This runs before cooldown, audit and execution so a replay changes nothing.
+    idempotency_key: tuple[str, str] | None = None
+    request_fingerprint = ""
+    if request.client_order_id:
+        client_id = actor.name if actor.credential == "key" else "loopback"
+        idempotency_key = (client_id, request.client_order_id)
+        request_fingerprint = idempotency.fingerprint(
+            request.symbol,
+            request.side,
+            request.qty,
+            request.order_type,
+            request.limit_price,
+            request.market_price,
+        )
+        seen = idempotency.lookup(*idempotency_key)
+        if seen is not None:
+            seen_order_id, seen_fingerprint = seen
+            if seen_fingerprint != request_fingerprint:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "error": "idempotency_conflict",
+                        "message": (
+                            f"client_order_id {request.client_order_id!r} was already used "
+                            "with a different order; use a new id for a different order."
+                        ),
+                    },
+                )
+            existing = _get_paper_executor().get_order(seen_order_id)
+            if existing is not None:
+                return {"success": True, "order": _order_to_response(existing)}
+
     # Run cooldown and signal dedup checks before gating — preserves the
     # historical "trade_history gets a record even on rejected orders"
     # behaviour relied on by the trade-history tests.
@@ -1170,6 +1212,9 @@ async def place_order(
         # Record the trade in shared history for cooldown/dedup tracking.
         trade_history = _get_trade_history()
         trade_history.add_trade(request.symbol, datetime.now(timezone.utc))
+
+        if idempotency_key is not None:
+            idempotency.remember(*idempotency_key, order.order_id, request_fingerprint)
 
         await order_audit.complete(log_id, order=order, event_type="CREATED")
         return {"success": True, "order": _order_to_response(order)}

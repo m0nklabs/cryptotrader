@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-15
+### Orders can be retried without duplicating (#492)
+- `POST /orders` accepts an optional `client_order_id`. A repeat with the same id from
+  the same client and with the same request returns `200` with the **original order**
+  instead of placing a second one, so a client that timed out can safely retry. The same
+  id with a different body is refused with `409 idempotency_conflict` rather than
+  silently returning the first order.
+- The scope is per client, so two credentials may pick the same id without colliding,
+  and an order without a `client_order_id` behaves exactly as before.
+- The registry is process-local, matching the paper executor: after a restart neither
+  knows the order, so there is nothing to replay. Making it survive a restart means
+  making the order state durable first — see `docs/ORDER_IDEMPOTENCY.md`.
+
 ## 2026-12-14
 ### CI jobs are bounded (#499)
 - Every job in `.github/workflows/ci.yml` declares `timeout-minutes` (backend and
