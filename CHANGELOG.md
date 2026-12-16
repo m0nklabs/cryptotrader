@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-16
+### Alerts list uses the shared state wrapper (issue #170, item 2)
+- `AlertManager.tsx` renders its alert list through `StatefulPanel` instead of
+  hand-rolled loading, error and empty branches. A failed fetch now shows the real
+  error instead of a generic line, and an empty result with a filter active says
+  "No alerts match the current filter" instead of inviting the operator to create
+  their first alert.
+- The filter inputs and the create control stay outside the state wrapper, so a
+  filter that matches nothing never hides them.
+- Covered by `frontend/src/__tests__/AlertManager.test.tsx` (populated, empty,
+  filtered-empty and failed fetch); `docs/FRONTEND.md` lists the migrated panels.
+
 ## 2026-12-15
 ### Orders can be retried without duplicating (#492)
 - `POST /orders` accepts an optional `client_order_id`. A repeat with the same id from
