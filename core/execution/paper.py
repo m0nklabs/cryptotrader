@@ -38,6 +38,7 @@ class PaperOrder:
     fill_ratio: Optional[Decimal] = None  # For partial fills: fill_qty / qty
     created_at: Optional[datetime] = None
     filled_at: Optional[datetime] = None
+    client_order_id: Optional[str] = None
 
 
 class PaperExecutor:

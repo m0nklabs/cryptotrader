@@ -226,6 +226,9 @@ class TestOrderFillContract:
     # The complete row shape. A missing or duplicated alias fails this set.
     CONTRACT_FIELDS = {
         "order_id",
+        # Added with idempotent submission (#492): echoed so a client can correlate its
+        # retry with the order it created. Absent only for orders placed without one.
+        "client_order_id",
         "mode",
         "symbol",
         "side",

@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field
 
 
 from api.auth import SCOPE_PAPER_WRITE, Actor, require_scope
-from api import order_audit
+from api import idempotency, order_audit
 from api.candle_stream import get_candle_stream_service
 from api.ratelimit import InboundRateLimitMiddleware
 from core.execution.paper import PaperExecutor, PaperOrder, PaperPosition
@@ -139,7 +139,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="CryptoTrader API",
     description="API for candles, health checks, ingestion status, and paper trading",
-    version="1.1.0",
+    version="1.2.0",
     lifespan=lifespan,
 )
 
@@ -909,6 +909,15 @@ class OrderRequest(BaseModel):
     qty: Decimal = Field(..., gt=0, description="Order quantity")
     limit_price: Optional[Decimal] = Field(None, gt=0, description="Limit price (required for limit orders)")
     market_price: Optional[Decimal] = Field(None, gt=0, description="Current market price (required for market orders)")
+    client_order_id: Optional[str] = Field(
+        None,
+        min_length=1,
+        max_length=128,
+        description=(
+            "Caller-supplied idempotency key. A repeat with the same id from the same "
+            "client returns the original order instead of placing a second one."
+        ),
+    )
 
 
 class PositionResponse(BaseModel):
@@ -1024,6 +1033,8 @@ def _order_to_response(order: PaperOrder) -> dict[str, Any]:
         fill_ratio = (filled_qty / requested_qty).quantize(Decimal("0.0001"))
     return {
         "order_id": order.order_id,
+        # Echoed so a client can correlate its retry with the order it created.
+        "client_order_id": order.client_order_id,
         "mode": PAPER_ORDER_MODE,
         "symbol": order.symbol,
         "side": order.side,
@@ -1087,32 +1098,88 @@ async def place_order(
     Raises:
         HTTPException: If order validation or safety checks fail.
     """
+    # A retry with the same client_order_id is a no-op that returns the original order.
+    # This runs before cooldown, audit and execution so a replay changes nothing.
+    idempotency_key: tuple[str, str] | None = None
+    request_fingerprint = ""
+    reservation: object | None = None
+    if request.client_order_id:
+        client_id = actor.name if actor.credential == "key" else "loopback"
+        idempotency_key = (client_id, request.client_order_id)
+        request_fingerprint = idempotency.fingerprint(
+            request.symbol,
+            request.side,
+            request.qty,
+            request.order_type,
+            request.limit_price,
+            request.market_price,
+        )
+        # Claim the id atomically: two concurrent requests with the same key must not
+        # both find nothing and both place an order.
+        outcome, detail = idempotency.reserve(*idempotency_key, request_fingerprint)
+        if outcome == "conflict":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "idempotency_conflict",
+                    "message": (
+                        f"client_order_id {request.client_order_id!r} was already used "
+                        "with a different order; use a new id for a different order."
+                    ),
+                },
+            )
+        if outcome == "busy":
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "idempotency_in_progress",
+                    "message": (
+                        f"a request with client_order_id {request.client_order_id!r} is "
+                        "already being processed; retry shortly to read its outcome."
+                    ),
+                    "retryable": True,
+                },
+            )
+        if outcome == "replay":
+            existing = _get_paper_executor().get_order(int(detail))
+            if existing is not None:
+                return {"success": True, "order": _order_to_response(existing)}
+            # The recorded order is gone (the executor no longer holds it), so the id is
+            # free again: claim it and place the order the caller is asking for.
+            idempotency.forget(*idempotency_key)
+            outcome, detail = idempotency.reserve(*idempotency_key, request_fingerprint)
+        reservation = detail if outcome == "proceed" else None
+
     # Run cooldown and signal dedup checks before gating — preserves the
     # historical "trade_history gets a record even on rejected orders"
     # behaviour relied on by the trade-history tests.
-    safety = _run_cooldown_and_dedup(request.symbol, request.side)
-    if safety is not None and not safety.ok:
-        trade_history = _get_trade_history()
-        trade_history.add_trade(request.symbol, datetime.now(timezone.utc))
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "error": "safety_check_failed",
-                "message": safety.reason,
-            },
+    # Everything after the claim runs inside this try: a safety veto or an audit failure
+    # must release the reservation, or that id would answer idempotency_in_progress
+    # forever.
+    log_id: int | None = None
+    try:
+        safety = _run_cooldown_and_dedup(request.symbol, request.side)
+        if safety is not None and not safety.ok:
+            trade_history = _get_trade_history()
+            trade_history.add_trade(request.symbol, datetime.now(timezone.utc))
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "error": "safety_check_failed",
+                    "message": safety.reason,
+                },
+            )
+
+        log_id = await _begin_audit(
+            actor,
+            event_type="CREATED",
+            symbol=request.symbol,
+            side=request.side,
+            order_type=request.order_type,
+            quantity=request.qty,
+            limit_price=request.limit_price,
         )
 
-    log_id = await _begin_audit(
-        actor,
-        event_type="CREATED",
-        symbol=request.symbol,
-        side=request.side,
-        order_type=request.order_type,
-        quantity=request.qty,
-        limit_price=request.limit_price,
-    )
-
-    try:
         executor = _get_paper_executor()  # orchestrator's paper_executor
         orch = _get_orchestrator()
 
@@ -1171,18 +1238,35 @@ async def place_order(
         trade_history = _get_trade_history()
         trade_history.add_trade(request.symbol, datetime.now(timezone.utc))
 
+        if idempotency_key is not None and reservation is not None:
+            order.client_order_id = request.client_order_id
+            idempotency.remember(
+                reservation,
+                idempotency_key[1],
+                idempotency_key[0],
+                order.order_id,
+                request_fingerprint,
+            )
+            reservation = None  # recorded; nothing left to release
+
         await order_audit.complete(log_id, order=order, event_type="CREATED")
         return {"success": True, "order": _order_to_response(order)}
 
     except HTTPException as exc:
-        await order_audit.abandon(log_id, f"{exc.status_code}: {exc.detail}")
+        if log_id is not None:
+            await order_audit.abandon(log_id, f"{exc.status_code}: {exc.detail}")
         raise
     except ValueError as e:
-        await order_audit.abandon(log_id, str(e))
+        if log_id is not None:
+            await order_audit.abandon(log_id, str(e))
         raise HTTPException(
             status_code=400,
             detail={"error": "validation_error", "message": str(e)},
         ) from e
+    finally:
+        # A failed attempt gives the id back so the caller can retry with it.
+        if reservation is not None and idempotency_key is not None:
+            idempotency.release(reservation, *idempotency_key)
 
 
 @app.get("/orders")
