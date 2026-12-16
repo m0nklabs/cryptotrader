@@ -87,18 +87,20 @@ theme. Keep it that way: no literal colours in fallback UI.
   that used to work.
 - These boundaries catch render and lifecycle errors. Async failures (a rejected
   fetch, an unreachable backend) are handled per view; aligning those onto
-  `StatefulPanel`/`ViewWrapper` is item 2 of issue #170. Four panels are migrated:
+  `StatefulPanel`/`ViewWrapper` is item 2 of issue #170. Five panels are migrated:
   `TradeHistory.tsx` renders both of its tables through `StatefulPanel`,
   `PortfolioDashboard.tsx` renders its open-positions table the same way,
   `Watchlist.tsx` renders its sidebar list, detail pane and items table through it,
-  and `OpportunityExplorer.tsx` renders its table with \`filterPredicate\` so a
-  filter that matches nothing is distinct from an empty dataset. In each, loading,
+  `OpportunityExplorer.tsx` renders its table with `filterPredicate` so a filter
+  that matches nothing is distinct from an empty dataset, and `AlertManager.tsx`
+  renders its alert list through `StatefulPanel`, with an empty message that
+  separates an empty filter result from an empty alert list. In each, loading,
   empty, filtered-empty, backend-unavailable and error have one implementation, and
-  a failed fetch no longer reads as an empty history, a flat book or an empty
-  watchlist. Keep panel controls outside the panel when hiding them would strand the
-  operator (the Opportunity Explorer filter buttons are the example). The remaining
-  components still carry their own copies; migrate them the same way, one component
-  per change.
+  a failed fetch no longer reads as an empty history, a flat book, an empty
+  watchlist or an empty alert list. Keep panel controls outside the panel when
+  hiding them would strand the operator (the Opportunity Explorer filter buttons and
+  the Alerts filter inputs are the examples). The remaining components still carry
+  their own copies; migrate them the same way, one component per change.
 
 ### Adding a new view under the boundary
 

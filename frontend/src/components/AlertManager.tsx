@@ -7,6 +7,7 @@ import { useAlerts, useCreateAlert, useDeleteAlert, useUpdateAlert } from '../ho
 import AlertForm from './AlertForm'
 import type { Alert } from '../api/alerts'
 import { requestNotificationPermission } from '../lib/notifications'
+import { StatefulPanel } from './StatefulPanel'
 
 type ViewMode = 'list' | 'create' | 'history'
 
@@ -26,6 +27,7 @@ export default function AlertManager() {
   const createAlert = useCreateAlert()
   const updateAlert = useUpdateAlert()
   const deleteAlert = useDeleteAlert()
+  const hasActiveFilters = Boolean(filterSymbol || filterExchange || enabledOnly)
 
   useEffect(() => {
     // Check notification permission on mount
@@ -165,23 +167,18 @@ export default function AlertManager() {
           </div>
 
           {/* Alert List */}
-          {isLoading && <div className="text-center text-zinc-400 py-8">Loading alerts...</div>}
-
-          {error && (
-            <div className="text-center text-red-400 py-8">
-              Failed to load alerts. Please try again.
-            </div>
-          )}
-
-          {!isLoading && !error && alertsData && alertsData.alerts.length === 0 && (
-            <div className="text-center text-zinc-500 py-8">
-              No alerts found. Create your first alert to get started!
-            </div>
-          )}
-
-          {!isLoading && !error && alertsData && alertsData.alerts.length > 0 && (
+          <StatefulPanel
+            isLoading={isLoading}
+            data={alertsData?.alerts ?? null}
+            error={error ? (error as Error).message : null}
+            emptyMessage={
+              hasActiveFilters
+                ? 'No alerts match the current filter'
+                : 'No alerts found. Create your first alert to get started!'
+            }
+          >
             <div className="space-y-2">
-              {alertsData.alerts.map(alert => (
+              {(alertsData?.alerts ?? []).map(alert => (
                 <div
                   key={alert.id}
                   className={`p-3 rounded-lg border ${
@@ -240,13 +237,11 @@ export default function AlertManager() {
                 </div>
               ))}
             </div>
-          )}
 
-          {!isLoading && !error && alertsData && (
             <div className="mt-4 text-xs text-zinc-500 text-center">
-              {alertsData.count} alert{alertsData.count !== 1 ? 's' : ''} total
+              {alertsData?.count ?? 0} alert{(alertsData?.count ?? 0) !== 1 ? 's' : ''} total
             </div>
-          )}
+          </StatefulPanel>
         </>
       )}
     </div>
