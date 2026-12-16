@@ -1,6 +1,14 @@
 # Changelog
 
 ## 2026-12-16
+### Arbitrage panel uses the shared state wrapper (issue #170, item 2)
+- `ArbitragePanel.tsx` renders its spread table through `StatefulPanel` instead
+  of its own loading and error returns. The heading stays visible in every state,
+  a failed fetch now shows the real error message instead of a static line, and
+  an empty result keeps the "No cross-exchange spreads above threshold." message.
+- Covered by `frontend/src/__tests__/ArbitragePanel.test.tsx` (populated, empty
+  and failed fetch); `docs/FRONTEND.md` lists the migrated panels.
+
 ### Alerts list uses the shared state wrapper (issue #170, item 2)
 - `AlertManager.tsx` renders its alert list through `StatefulPanel` instead of
   hand-rolled loading, error and empty branches. A failed fetch now shows the real
