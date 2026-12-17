@@ -244,12 +244,12 @@ CREATE INDEX IF NOT EXISTS idx_positions_lookup
 CREATE TABLE IF NOT EXISTS portfolio_snapshots (
     id BIGSERIAL PRIMARY KEY,
     timestamp TIMESTAMP NOT NULL,
-    total_equity DECIMAL(20, 8) NOT NULL,
-    cash_balance DECIMAL(20, 8) NOT NULL,
-    position_value DECIMAL(20, 8) NOT NULL,
-    unrealized_pnl DECIMAL(20, 8) NOT NULL,
-    realized_pnl DECIMAL(20, 8) NOT NULL,
-    total_pnl DECIMAL(20, 8) NOT NULL,
+    total_equity DECIMAL(30, 10) NOT NULL,
+    cash_balance DECIMAL(30, 10) NOT NULL,
+    position_value DECIMAL(30, 10) NOT NULL,
+    unrealized_pnl DECIMAL(30, 10) NOT NULL,
+    realized_pnl DECIMAL(30, 10) NOT NULL,
+    total_pnl DECIMAL(30, 10) NOT NULL,
     quote_currency VARCHAR(10) DEFAULT 'USDT',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

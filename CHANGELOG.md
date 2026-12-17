@@ -8,7 +8,9 @@
   `snapshot_time` shape.
 - Migration `005_portfolio.sql` converts an existing legacy table in place:
   renames the columns, backfills `total_pnl` from unrealized + realized P&L,
-  drops the legacy `exchange` column and creates the `timestamp` index. Running
+  drops the legacy `exchange` column and creates the `timestamp` index. The
+  numeric columns keep the legacy `DECIMAL(30, 10)` precision so conversion can
+  never overflow or round an existing value. Running
   the migration on a database initialized from the old schema now works instead
   of failing on the missing `timestamp` column.
 - The AI evaluation context loader reads the new columns (newest snapshot,

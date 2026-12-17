@@ -18,12 +18,12 @@ BEGIN;
 CREATE TABLE IF NOT EXISTS portfolio_snapshots (
     id BIGSERIAL PRIMARY KEY,
     timestamp TIMESTAMP NOT NULL,
-    total_equity DECIMAL(20, 8) NOT NULL,
-    cash_balance DECIMAL(20, 8) NOT NULL,
-    position_value DECIMAL(20, 8) NOT NULL,
-    unrealized_pnl DECIMAL(20, 8) NOT NULL,
-    realized_pnl DECIMAL(20, 8) NOT NULL,
-    total_pnl DECIMAL(20, 8) NOT NULL,
+    total_equity DECIMAL(30, 10) NOT NULL,
+    cash_balance DECIMAL(30, 10) NOT NULL,
+    position_value DECIMAL(30, 10) NOT NULL,
+    unrealized_pnl DECIMAL(30, 10) NOT NULL,
+    realized_pnl DECIMAL(30, 10) NOT NULL,
+    total_pnl DECIMAL(30, 10) NOT NULL,
     quote_currency VARCHAR(10) DEFAULT 'USDT',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -77,7 +77,7 @@ BEGIN
 END
 $$;
 
-ALTER TABLE portfolio_snapshots ADD COLUMN IF NOT EXISTS total_pnl DECIMAL(20, 8);
+ALTER TABLE portfolio_snapshots ADD COLUMN IF NOT EXISTS total_pnl DECIMAL(30, 10);
 UPDATE portfolio_snapshots
 SET total_pnl = COALESCE(unrealized_pnl, 0) + COALESCE(realized_pnl, 0)
 WHERE total_pnl IS NULL;
@@ -87,13 +87,9 @@ ALTER TABLE portfolio_snapshots
     ADD COLUMN IF NOT EXISTS quote_currency VARCHAR(10) DEFAULT 'USDT';
 UPDATE portfolio_snapshots SET quote_currency = 'USDT' WHERE quote_currency IS NULL;
 
--- Normalize the numeric types of a converted table to this migration's definition.
-ALTER TABLE portfolio_snapshots
-    ALTER COLUMN total_equity TYPE DECIMAL(20, 8),
-    ALTER COLUMN cash_balance TYPE DECIMAL(20, 8),
-    ALTER COLUMN position_value TYPE DECIMAL(20, 8),
-    ALTER COLUMN unrealized_pnl TYPE DECIMAL(20, 8),
-    ALTER COLUMN realized_pnl TYPE DECIMAL(20, 8);
+-- The numeric columns keep the legacy DECIMAL(30, 10) precision. Narrowing them to
+-- DECIMAL(20, 8) would overflow valid rows (13+ integer digits) or silently round
+-- values with more than 8 decimal places, and the conversion must not lose data.
 
 -- Per-exchange snapshots are superseded by the account-wide shape; the legacy
 -- index on (exchange, snapshot_time) is dropped with the column.

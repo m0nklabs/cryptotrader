@@ -1007,7 +1007,10 @@ class TestPortfolioSnapshots:
                 ON portfolio_snapshots(exchange, snapshot_time DESC);
             INSERT INTO portfolio_snapshots (exchange, total_value, cash_balance,
                 positions_value, unrealized_pnl, realized_pnl, snapshot_time)
-            VALUES ('bitfinex', 50000.00, 30000.00, 20000.00, 1500.00, 500.00, '2024-01-01 12:00:00');
+            VALUES
+                ('bitfinex', 50000.00, 30000.00, 20000.00, 1500.00, 500.00, '2024-01-01 12:00:00'),
+                ('bitfinex', 1000000000000.00, 30000.00, 20000.00, 1500.00, 500.00, '2024-01-01 13:00:00'),
+                ('bitfinex', 123.1234567891, 30000.00, 20000.00, 1500.00, 500.00, '2024-01-01 14:00:00');
             """
         )
         assert result.returncode == 0, result.stderr
@@ -1052,12 +1055,32 @@ class TestPortfolioSnapshots:
             "created_at",
         }
 
-        row = self._psql(
-            "SELECT total_equity, position_value, total_pnl, quote_currency "
-            "FROM portfolio_snapshots ORDER BY timestamp DESC LIMIT 1"
+        numeric_columns = self._psql(
+            "SELECT column_name, numeric_precision, numeric_scale "
+            "FROM information_schema.columns "
+            "WHERE table_name = 'portfolio_snapshots' AND data_type = 'numeric' "
+            "ORDER BY column_name"
         )
-        assert row.returncode == 0, row.stderr
-        assert row.stdout.strip().split("|") == ["50000.00000000", "20000.00000000", "2000.00000000", "USDT"]
+        assert numeric_columns.returncode == 0, numeric_columns.stderr
+        assert numeric_columns.stdout.strip().splitlines() == [
+            "cash_balance|30|10",
+            "position_value|30|10",
+            "realized_pnl|30|10",
+            "total_equity|30|10",
+            "total_pnl|30|10",
+            "unrealized_pnl|30|10",
+        ]
+
+        rows = self._psql(
+            "SELECT total_equity, position_value, total_pnl, quote_currency "
+            "FROM portfolio_snapshots ORDER BY timestamp DESC"
+        )
+        assert rows.returncode == 0, rows.stderr
+        assert rows.stdout.strip().splitlines() == [
+            "123.1234567891|20000.0000000000|2000.0000000000|USDT",
+            "1000000000000.0000000000|20000.0000000000|2000.0000000000|USDT",
+            "50000.0000000000|20000.0000000000|2000.0000000000|USDT",
+        ]
 
         indexes = self._psql("SELECT indexname FROM pg_indexes WHERE tablename = 'portfolio_snapshots'")
         assert indexes.returncode == 0, indexes.stderr
