@@ -1,5 +1,6 @@
 import SpreadTable from './SpreadTable'
 import { useArbitrage } from '../hooks/useArbitrage'
+import { StatefulPanel } from './StatefulPanel'
 
 type ArbitragePanelProps = {
   exchanges: string[]
@@ -13,20 +14,19 @@ export default function ArbitragePanel({ exchanges, timeframe }: ArbitragePanelP
     minProfitPct: 0.5,
   })
 
-  if (isLoading) {
-    return <div className="text-xs text-gray-500">Loading arbitrage spreads...</div>
-  }
-
-  if (error) {
-    return <div className="text-xs text-red-500">Unable to load arbitrage data.</div>
-  }
-
   return (
     <div className="space-y-2">
       <div className="text-xs font-semibold uppercase text-gray-500 dark:text-gray-400">
         Cross-exchange spreads
       </div>
-      <SpreadTable opportunities={data?.opportunities ?? []} />
+      <StatefulPanel
+        isLoading={isLoading}
+        data={data?.opportunities ?? null}
+        error={error ? (error as Error).message : null}
+        emptyMessage="No cross-exchange spreads above threshold."
+      >
+        <SpreadTable opportunities={data?.opportunities ?? []} />
+      </StatefulPanel>
     </div>
   )
 }
