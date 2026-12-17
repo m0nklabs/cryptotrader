@@ -87,3 +87,52 @@ choice, not accidents.
 
 **Source:** the operator, answering a question in session-bf142a0c on 2026-12-13. Not
 relayed by another agent.
+
+## 2026-12-17 — portfolio_snapshots: conversion migration (#511)
+
+**Source:** the operator, answering the session question in session `session-bf142a0c`
+on 2026-12-17 11:42 UTC. He selected the option **"Conversie-migratie"**:
+
+> Hoe lossen we het vormconflict in portfolio_snapshots op (live /portfolio/* geeft er
+> 500 door)? — "Conversie-migratie (Recommended): ALTER ... RENAME COLUMN + backfill
+> naar de 005-vorm; schema.sql gelijktrekken. Lost de 500's op de portfolio-routes op,
+> maar is human-gated (migratie)."
+
+**What it authorizes:** changing `db/schema.sql` to the migration 005 shape, and making
+the migration convert an existing legacy `portfolio_snapshots` table in place (column
+renames, `total_pnl` backfill, `quote_currency`, dropping the superseded `exchange`
+column), plus the code and test updates that follow from that shape (the AI context
+loader, integration tests, the schema contract test).
+
+**What it does not authorize:** applying the migration to the live database — that
+remains the operator's action (DB migrations are human-gated) — or any other migration.
+Refs #511, PR #515.
+
+## 2026-12-17 — vitest 5 pair (#505)
+
+**Source:** the operator, answering the session question in session `session-bf142a0c`
+on 2026-12-17 11:42 UTC: **"vitest ook naar 5.1.2"**.
+
+The dependabot PR #505 bumped `@vitest/ui` 4->5 but left `vitest` at ^4.1.8, while
+`@vitest/ui@5.1.2` requires the exact peer `vitest@5.1.2`; the Frontend build failed
+with ERESOLVE.
+
+**What it authorizes:** bumping `vitest` from ^4.1.8 to ^5.1.2 together with
+`@vitest/ui` in #505, regenerating the lockfile, and merging that pair as a dependency
+major. Verified before merge: `npm ci`, `npm test -- --run` (51 passed / 3 skipped) and
+`npm run build` all succeed with vitest 5.1.2.
+
+**What it does not authorize:** bumping any other dependency major.
+
+## 2026-12-17 — actor attribution on paper orders stays a join (#497)
+
+**Source:** the operator, answering the session question in session `session-bf142a0c`
+on 2026-12-17 11:42 UTC: **"Join houden"**.
+
+Attribution stays in `order_audit_log.metadata` (`actor`, `credential`), where it is
+written before execution; `paper_orders` gets no `actor` column and #497 is closed.
+
+**What it authorizes:** closing #497 as decided, with the current join-only code.
+
+**What it does not authorize:** adding an attributing column to `paper_orders` in a
+later pass without a new decision.
