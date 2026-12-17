@@ -5,7 +5,12 @@
 -- - Position history (audit trail of position changes)
 -- - Balance snapshots (cash balances over time)
 --
--- Run after: 001_ai_tables.sql, 002_coin_dossier.sql, 003_ai_budget_config.sql, 004_notification_tables.sql
+-- Run after: 001_ai_tables.sql, 002_coin_dossier.sql, 003_ai_budget_config.sql
+--
+-- An existing portfolio_snapshots table created by an older db/schema.sql has the
+-- columns exchange, total_value, positions_value and snapshot_time. This migration
+-- converts it to the shape below before creating the index, so it also works on a
+-- database that was initialized from that older schema (issue #511).
 
 BEGIN;
 
@@ -13,15 +18,82 @@ BEGIN;
 CREATE TABLE IF NOT EXISTS portfolio_snapshots (
     id BIGSERIAL PRIMARY KEY,
     timestamp TIMESTAMP NOT NULL,
-    total_equity DECIMAL(20, 8) NOT NULL,
-    cash_balance DECIMAL(20, 8) NOT NULL,
-    position_value DECIMAL(20, 8) NOT NULL,
-    unrealized_pnl DECIMAL(20, 8) NOT NULL,
-    realized_pnl DECIMAL(20, 8) NOT NULL,
-    total_pnl DECIMAL(20, 8) NOT NULL,
+    total_equity DECIMAL(30, 10) NOT NULL,
+    cash_balance DECIMAL(30, 10) NOT NULL,
+    position_value DECIMAL(30, 10) NOT NULL,
+    unrealized_pnl DECIMAL(30, 10) NOT NULL,
+    realized_pnl DECIMAL(30, 10) NOT NULL,
+    total_pnl DECIMAL(30, 10) NOT NULL,
     quote_currency VARCHAR(10) DEFAULT 'USDT',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Convert a legacy portfolio_snapshots table (created by the old schema.sql) to the
+-- shape above. CREATE TABLE IF NOT EXISTS above is a no-op when the table already
+-- exists, so the renames, backfills and type changes have to happen explicitly.
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'portfolio_snapshots'
+          AND column_name = 'snapshot_time'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'portfolio_snapshots'
+          AND column_name = 'timestamp'
+    ) THEN
+        ALTER TABLE portfolio_snapshots RENAME COLUMN snapshot_time TO timestamp;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'portfolio_snapshots'
+          AND column_name = 'total_value'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'portfolio_snapshots'
+          AND column_name = 'total_equity'
+    ) THEN
+        ALTER TABLE portfolio_snapshots RENAME COLUMN total_value TO total_equity;
+    END IF;
+
+    IF EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'portfolio_snapshots'
+          AND column_name = 'positions_value'
+    ) AND NOT EXISTS (
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND table_name = 'portfolio_snapshots'
+          AND column_name = 'position_value'
+    ) THEN
+        ALTER TABLE portfolio_snapshots RENAME COLUMN positions_value TO position_value;
+    END IF;
+END
+$$;
+
+ALTER TABLE portfolio_snapshots ADD COLUMN IF NOT EXISTS total_pnl DECIMAL(30, 10);
+UPDATE portfolio_snapshots
+SET total_pnl = COALESCE(unrealized_pnl, 0) + COALESCE(realized_pnl, 0)
+WHERE total_pnl IS NULL;
+ALTER TABLE portfolio_snapshots ALTER COLUMN total_pnl SET NOT NULL;
+
+ALTER TABLE portfolio_snapshots
+    ADD COLUMN IF NOT EXISTS quote_currency VARCHAR(10) DEFAULT 'USDT';
+UPDATE portfolio_snapshots SET quote_currency = 'USDT' WHERE quote_currency IS NULL;
+
+-- The numeric columns keep the legacy DECIMAL(30, 10) precision. Narrowing them to
+-- DECIMAL(20, 8) would overflow valid rows (13+ integer digits) or silently round
+-- values with more than 8 decimal places, and the conversion must not lose data.
+
+-- Per-exchange snapshots are superseded by the account-wide shape; the legacy
+-- index on (exchange, snapshot_time) is dropped with the column.
+ALTER TABLE portfolio_snapshots DROP COLUMN IF EXISTS exchange;
 
 CREATE INDEX IF NOT EXISTS idx_portfolio_snapshots_timestamp
     ON portfolio_snapshots(timestamp DESC);

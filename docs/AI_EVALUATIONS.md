@@ -47,7 +47,7 @@ the provenance the snapshot promises.
 | Input | Source | Timestamp |
 |---|---|---|
 | `candles` | `candles` table, last 200 **closed** rows for `(exchange, symbol, timeframe)`, oldest first | `close_time` of the last candle |
-| `portfolio` | newest `portfolio_snapshots` row for the exchange | `snapshot_time` |
+| `portfolio` | newest `portfolio_snapshots` row (account-wide since migration 005, issue #511) | `timestamp` |
 | `risk_limits` | the request body (configuration) | none, by design |
 
 An input counts as provided only when it carries a value. A mapping whose

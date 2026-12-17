@@ -212,6 +212,8 @@ def apply_schema(db_url: str, schema_path: Path | None = None) -> None:
         [
             "psql",
             *_psql_args(db_url),
+            "-v",
+            "ON_ERROR_STOP=1",
             "-f",
             str(schema_path),
         ],
@@ -238,6 +240,8 @@ def apply_migrations(db_url: str, migrations_dir: Path | None = None) -> int:
             [
                 "psql",
                 *_psql_args(db_url),
+                "-v",
+                "ON_ERROR_STOP=1",
                 "-f",
                 str(mf),
             ],

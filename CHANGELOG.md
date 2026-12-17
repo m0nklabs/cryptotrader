@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-17
+### Portfolio snapshots use one shape in schema.sql and migration 005 (#511)
+- `db/schema.sql` now defines `portfolio_snapshots` with migration 005's columns
+  (`timestamp`, `total_equity`, `position_value`, `total_pnl`, `quote_currency`)
+  instead of the legacy `exchange`, `total_value`, `positions_value`,
+  `snapshot_time` shape.
+- Migration `005_portfolio.sql` converts an existing legacy table in place:
+  renames the columns, backfills `total_pnl` from unrealized + realized P&L,
+  drops the legacy `exchange` column and creates the `timestamp` index. The
+  numeric columns keep the legacy `DECIMAL(30, 10)` precision so conversion can
+  never overflow or round an existing value. Running
+  the migration on a database initialized from the old schema now works instead
+  of failing on the missing `timestamp` column.
+- The AI evaluation context loader reads the new columns (newest snapshot,
+  account-wide); the `/portfolio/*` read and write routes no longer hit the
+  column mismatch.
+- Integration tests run psql with `ON_ERROR_STOP=1` so a failed schema or
+  migration statement can no longer pass silently, and cover the legacy-table
+  conversion. `tests/test_schema.py` asserts schema.sql and migration 005 agree
+  on the portfolio_snapshots columns.
+
 ## 2026-12-16
 ### Arbitrage panel uses the shared state wrapper (issue #170, item 2)
 - `ArbitragePanel.tsx` renders its spread table through `StatefulPanel` instead

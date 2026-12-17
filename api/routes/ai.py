@@ -915,34 +915,35 @@ async def _load_market_context(
 
 async def _load_portfolio_context(
     db: AsyncSession,
-    *,
-    exchange: str,
 ) -> tuple[dict, datetime | None]:
-    """Read the latest portfolio snapshot for the exchange."""
+    """Read the newest portfolio snapshot.
+
+    The snapshot table uses the migration 005 shape, which is account-wide; the
+    legacy per-exchange column is gone. The returned payload keeps the key names
+    the evaluation context has always carried.
+    """
     result = await db.execute(
         text(
             """
-            SELECT total_value, cash_balance, positions_value,
-                   unrealized_pnl, realized_pnl, snapshot_time
+            SELECT total_equity, cash_balance, position_value,
+                   unrealized_pnl, realized_pnl, timestamp
             FROM portfolio_snapshots
-            WHERE exchange = :exchange OR exchange IS NULL
-            ORDER BY snapshot_time DESC
+            ORDER BY timestamp DESC
             LIMIT 1
             """
         ),
-        {"exchange": exchange},
     )
     row = result.mappings().first()
     if row is None:
         return {}, None
     portfolio = {
-        "total_value": float(row["total_value"]),
+        "total_value": float(row["total_equity"]),
         "cash_balance": float(row["cash_balance"]),
-        "positions_value": float(row["positions_value"]),
+        "positions_value": float(row["position_value"]),
         "unrealized_pnl": float(row["unrealized_pnl"]),
         "realized_pnl": float(row["realized_pnl"]),
     }
-    return portfolio, _as_utc(row["snapshot_time"])
+    return portfolio, _as_utc(row["timestamp"])
 
 
 async def _build_evaluation_context(request: EvaluationRequest, db: AsyncSession) -> EvaluationContext:
@@ -966,7 +967,7 @@ async def _build_evaluation_context(request: EvaluationRequest, db: AsyncSession
         logger.exception("AI context: candle store read failed; treating the series as absent")
         candles, candles_as_of = [], None
     try:
-        portfolio, portfolio_as_of = await _load_portfolio_context(db, exchange=request.exchange)
+        portfolio, portfolio_as_of = await _load_portfolio_context(db)
     except Exception:
         logger.exception("AI context: portfolio snapshot read failed; treating it as absent")
         portfolio, portfolio_as_of = {}, None

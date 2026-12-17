@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -71,6 +72,31 @@ def test_schema_has_transaction():
 
     assert "BEGIN;" in schema_sql, "Schema should start with BEGIN"
     assert "COMMIT;" in schema_sql, "Schema should end with COMMIT"
+
+
+def _portfolio_snapshots_columns(sql: str) -> set[str]:
+    """Extract the column names from a portfolio_snapshots CREATE TABLE block."""
+    match = re.search(
+        r"CREATE TABLE IF NOT EXISTS portfolio_snapshots\s*\((.*?)\n\);",
+        sql,
+        re.DOTALL,
+    )
+    assert match, "portfolio_snapshots CREATE TABLE block not found"
+    columns = set()
+    for line in match.group(1).splitlines():
+        line = line.strip().rstrip(",")
+        if not line or line.startswith("--"):
+            continue
+        columns.add(line.split()[0])
+    return columns
+
+
+def test_portfolio_snapshots_shape_matches_migration_005():
+    """schema.sql and migration 005 must describe the same portfolio_snapshots shape (#511)."""
+    schema_sql = (ROOT / "db" / "schema.sql").read_text(encoding="utf-8")
+    migration_sql = (ROOT / "db" / "migrations" / "005_portfolio.sql").read_text(encoding="utf-8")
+
+    assert _portfolio_snapshots_columns(schema_sql) == _portfolio_snapshots_columns(migration_sql)
 
 
 def test_init_db_script_exists():

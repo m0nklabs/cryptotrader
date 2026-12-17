@@ -829,7 +829,7 @@ class TestPortfolioSnapshots:
                 "-t",
                 "-A",
                 "-c",
-                "DELETE FROM portfolio_snapshots WHERE exchange = 'bitfinex'",
+                "DELETE FROM portfolio_snapshots",
             ],
             capture_output=True,
             text=True,
@@ -853,9 +853,9 @@ class TestPortfolioSnapshots:
                 "-A",
                 "-c",
                 (
-                    "INSERT INTO portfolio_snapshots (exchange, total_value, cash_balance, "
-                    + "positions_value, unrealized_pnl, realized_pnl, snapshot_time) "
-                    + "VALUES ('bitfinex', 50000.00, 30000.00, 20000.00, 1500.00, 500.00, '2024-01-01 12:00:00')"
+                    "INSERT INTO portfolio_snapshots (timestamp, total_equity, cash_balance, "
+                    + "position_value, unrealized_pnl, realized_pnl, total_pnl, quote_currency) "
+                    + "VALUES ('2024-01-01 12:00:00', 50000.00, 30000.00, 20000.00, 1500.00, 500.00, 2000.00, 'USDT')"
                 ),
             ],
             capture_output=True,
@@ -882,10 +882,9 @@ class TestPortfolioSnapshots:
                     "-t",
                     "-A",
                     "-c",
-                    f"INSERT INTO portfolio_snapshots (exchange, total_value, cash_balance, "
-                    f"positions_value, unrealized_pnl, realized_pnl, snapshot_time) "
-                    f"VALUES ('bitfinex', {50000 + i * 100}, 30000, 20000, 1500, 500, "
-                    f"TIMESTAMP '2024-01-01 {base_hour + i}:00:00')",
+                    f"INSERT INTO portfolio_snapshots (timestamp, total_equity, cash_balance, "
+                    f"position_value, unrealized_pnl, realized_pnl, total_pnl, quote_currency) "
+                    f"VALUES (TIMESTAMP '2024-01-01 {base_hour + i}:00:00', {50000 + i * 100}, 30000, 20000, 1500, 500, 2000, 'USDT')",
                 ],
                 capture_output=True,
                 text=True,
@@ -906,7 +905,7 @@ class TestPortfolioSnapshots:
                 "-t",
                 "-A",
                 "-c",
-                "SELECT total_value FROM portfolio_snapshots WHERE exchange = 'bitfinex' ORDER BY snapshot_time DESC LIMIT 1",
+                "SELECT total_equity FROM portfolio_snapshots ORDER BY timestamp DESC LIMIT 1",
             ],
             capture_output=True,
             text=True,
@@ -933,10 +932,9 @@ class TestPortfolioSnapshots:
                     "-t",
                     "-A",
                     "-c",
-                    f"INSERT INTO portfolio_snapshots (exchange, total_value, cash_balance, "
-                    f"positions_value, unrealized_pnl, realized_pnl, snapshot_time) "
-                    f"VALUES ('bitfinex', {50000 + i * 100}, 30000, 20000, 1500, 500, "
-                    f"TIMESTAMP '2024-01-01 {base_hour + i}:00:00')",
+                    f"INSERT INTO portfolio_snapshots (timestamp, total_equity, cash_balance, "
+                    f"position_value, unrealized_pnl, realized_pnl, total_pnl, quote_currency) "
+                    f"VALUES (TIMESTAMP '2024-01-01 {base_hour + i}:00:00', {50000 + i * 100}, 30000, 20000, 1500, 500, 2000, 'USDT')",
                 ],
                 capture_output=True,
                 text=True,
@@ -957,13 +955,137 @@ class TestPortfolioSnapshots:
                 "-t",
                 "-A",
                 "-c",
-                "SELECT COUNT(*) FROM portfolio_snapshots WHERE exchange = 'bitfinex'",
+                "SELECT COUNT(*) FROM portfolio_snapshots",
             ],
             capture_output=True,
             text=True,
             timeout=10,
         )
         assert int(result.stdout.strip()) == 5
+
+    def _psql(self, sql: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                "psql",
+                "-h",
+                "127.0.0.1",
+                "-p",
+                str(DISPOSABLE_DB_PORT),
+                "-U",
+                DISPOSABLE_DB_USER,
+                "-d",
+                DISPOSABLE_DB_NAME,
+                "-t",
+                "-A",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-c",
+                sql,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    def test_migration_005_converts_legacy_schema_shape(self, stores: PostgresStores):
+        """A table in the old schema.sql shape is converted in place (issue #511)."""
+        result = self._psql(
+            """
+            DROP TABLE portfolio_snapshots;
+            CREATE TABLE portfolio_snapshots (
+                id BIGSERIAL PRIMARY KEY,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                exchange VARCHAR(50),
+                total_value DECIMAL(30, 10) NOT NULL,
+                cash_balance DECIMAL(30, 10) NOT NULL,
+                positions_value DECIMAL(30, 10) NOT NULL,
+                unrealized_pnl DECIMAL(30, 10) NOT NULL,
+                realized_pnl DECIMAL(30, 10) NOT NULL,
+                snapshot_time TIMESTAMP NOT NULL
+            );
+            CREATE INDEX idx_portfolio_snapshots_lookup
+                ON portfolio_snapshots(exchange, snapshot_time DESC);
+            INSERT INTO portfolio_snapshots (exchange, total_value, cash_balance,
+                positions_value, unrealized_pnl, realized_pnl, snapshot_time)
+            VALUES
+                ('bitfinex', 50000.00, 30000.00, 20000.00, 1500.00, 500.00, '2024-01-01 12:00:00'),
+                ('bitfinex', 1000000000000.00, 30000.00, 20000.00, 1500.00, 500.00, '2024-01-01 13:00:00'),
+                ('bitfinex', 123.1234567891, 30000.00, 20000.00, 1500.00, 500.00, '2024-01-01 14:00:00');
+            """
+        )
+        assert result.returncode == 0, result.stderr
+
+        result = subprocess.run(
+            [
+                "psql",
+                "-h",
+                "127.0.0.1",
+                "-p",
+                str(DISPOSABLE_DB_PORT),
+                "-U",
+                DISPOSABLE_DB_USER,
+                "-d",
+                DISPOSABLE_DB_NAME,
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-f",
+                str(ROOT / "db" / "migrations" / "005_portfolio.sql"),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert result.returncode == 0, result.stderr
+
+        columns = self._psql(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_name = 'portfolio_snapshots' ORDER BY column_name"
+        )
+        assert columns.returncode == 0, columns.stderr
+        assert set(columns.stdout.split()) == {
+            "id",
+            "timestamp",
+            "total_equity",
+            "cash_balance",
+            "position_value",
+            "unrealized_pnl",
+            "realized_pnl",
+            "total_pnl",
+            "quote_currency",
+            "created_at",
+        }
+
+        numeric_columns = self._psql(
+            "SELECT column_name, numeric_precision, numeric_scale "
+            "FROM information_schema.columns "
+            "WHERE table_name = 'portfolio_snapshots' AND data_type = 'numeric' "
+            "ORDER BY column_name"
+        )
+        assert numeric_columns.returncode == 0, numeric_columns.stderr
+        assert numeric_columns.stdout.strip().splitlines() == [
+            "cash_balance|30|10",
+            "position_value|30|10",
+            "realized_pnl|30|10",
+            "total_equity|30|10",
+            "total_pnl|30|10",
+            "unrealized_pnl|30|10",
+        ]
+
+        rows = self._psql(
+            "SELECT total_equity, position_value, total_pnl, quote_currency "
+            "FROM portfolio_snapshots ORDER BY timestamp DESC"
+        )
+        assert rows.returncode == 0, rows.stderr
+        assert rows.stdout.strip().splitlines() == [
+            "123.1234567891|20000.0000000000|2000.0000000000|USDT",
+            "1000000000000.0000000000|20000.0000000000|2000.0000000000|USDT",
+            "50000.0000000000|20000.0000000000|2000.0000000000|USDT",
+        ]
+
+        indexes = self._psql("SELECT indexname FROM pg_indexes WHERE tablename = 'portfolio_snapshots'")
+        assert indexes.returncode == 0, indexes.stderr
+        assert "idx_portfolio_snapshots_timestamp" in indexes.stdout
+        assert "idx_portfolio_snapshots_lookup" not in indexes.stdout
 
 
 # ---------------------------------------------------------------------------
