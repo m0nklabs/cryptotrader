@@ -453,6 +453,10 @@ class EvaluationRequest(BaseModel):
     but an absent or unusable one forbids an executable verdict. Set
     ``build_context`` to ``False`` only for tooling that already owns a
     verified snapshot (the response then records ``context: null``).
+
+    ``positions`` and ``proposed_trade`` are the caller's trade proposal, not
+    context evidence: they reach the strategist's hard risk checks in both
+    context modes and are never part of the server-assembled snapshot.
     """
 
     symbol: str
@@ -462,6 +466,16 @@ class EvaluationRequest(BaseModel):
     indicators: dict | None = Field(None, alias="indicators")
     portfolio: dict | None = Field(None, alias="portfolio")
     risk_limits: dict | None = Field(None, alias="riskLimits")
+    positions: list[dict] | None = Field(
+        None,
+        alias="positions",
+        description="Caller-supplied open positions for the strategist's hard risk check.",
+    )
+    proposed_trade: dict | None = Field(
+        None,
+        alias="proposedTrade",
+        description="Caller-supplied proposed trade (size, entry_price, stop_loss) checked against the risk limits.",
+    )
     roles: list[str] | None = Field(None, alias="roles")
     build_context: bool = Field(True, alias="buildContext")
     max_context_age_s: float = Field(
@@ -1192,6 +1206,10 @@ async def evaluate_opportunity(request: EvaluationRequest):
         indicators=None if context is not None else request.indicators,
         portfolio=dict(context.portfolio) if context is not None else request.portfolio,
         risk_limits=dict(context.risk_limits) if context is not None else request.risk_limits,
+        # The trade proposal is not provenance evidence: it reaches the
+        # strategist in both context modes (issue #520).
+        positions=request.positions,
+        proposed_trade=request.proposed_trade,
         roles=roles,
     )
 
@@ -1395,6 +1413,8 @@ async def evaluate_single_role(request: EvaluationRequest):
         indicators=request.indicators,
         portfolio=request.portfolio,
         risk_limits=request.risk_limits,
+        positions=request.positions,
+        proposed_trade=request.proposed_trade,
         roles=[role],
     )
 

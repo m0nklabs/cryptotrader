@@ -1,6 +1,16 @@
 # Changelog
 
 ## 2026-12-18
+### HTTP evaluation routes accept positions and a proposed trade (#520)
+- `EvaluationRequest` gained optional `positions` and `proposedTrade` fields;
+  `POST /api/ai/evaluate` and `/api/ai/evaluate/single` forward them to the strategist's
+  role context in both context modes, so its hard max-positions, exposure and per-trade
+  risk checks can fire for callers that supply them.
+- `LLMRouter.evaluate_opportunity` adds `positions`/`proposed_trade` to the role context
+  only when supplied. `docs/AI_EVALUATIONS.md` documents the fields; tests cover the
+  route pass-through and the router context.
+
+## 2026-12-18
 ### AiConfigPanel states go through StatefulPanel (#170)
 - `frontend/src/components/AiConfigPanel.tsx` renders its Providers, Agent Roles and
   Prompts sections through `StatefulPanel`; a failed fetch now shows the error instead

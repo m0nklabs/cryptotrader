@@ -343,6 +343,65 @@ def test_evaluate_with_context_data(client, mock_ai_router, ai_crud_mocks):
     assert call_kwargs["risk_limits"] == request_payload["risk_limits"]
 
 
+def test_evaluate_passes_positions_and_proposed_trade(client, mock_ai_router, ai_crud_mocks):
+    """Caller-supplied positions and trade reach the router even with server context (#520)."""
+    mock_session_factory, mock_log_decision, _ = ai_crud_mocks
+
+    positions = [
+        {
+            "symbol": "BTCUSD",
+            "side": "long",
+            "quantity": 0.01,
+            "avg_entry_price": 50000.0,
+            "unrealized_pnl": 0.0,
+            "notional": 500.0,
+        }
+    ]
+    proposed_trade = {"size": 2.0, "entry_price": 50000.0, "stop_loss": 49000.0}
+    request_payload = {
+        "symbol": "BTCUSD",
+        "timeframe": "1h",
+        "riskLimits": {"max_risk_per_trade_pct": 0.01},
+        "positions": positions,
+        "proposedTrade": proposed_trade,
+    }
+
+    with patch("api.routes.ai._get_router", return_value=mock_ai_router):
+        with patch("api.routes.ai._get_session_factory", return_value=mock_session_factory):
+            with patch("api.routes.ai.ai_crud.log_decision_with_usage", side_effect=mock_log_decision):
+                response = client.post("/api/ai/evaluate", json=request_payload)
+
+    assert response.status_code == 200
+    call_kwargs = mock_ai_router.evaluate_opportunity.call_args.kwargs
+    assert call_kwargs["positions"] == positions
+    assert call_kwargs["proposed_trade"] == proposed_trade
+
+
+def test_evaluate_single_passes_positions_and_proposed_trade(client, mock_ai_router, ai_crud_mocks):
+    """The single-role route forwards the trade proposal too (#520)."""
+    mock_session_factory, _, _ = ai_crud_mocks
+
+    positions = [{"symbol": "BTCUSD", "side": "long", "quantity": 0.01, "notional": 500.0}]
+    proposed_trade = {"size": 2.0, "entry_price": 50000.0, "stop_loss": 49000.0}
+    request_payload = {
+        "symbol": "BTCUSD",
+        "timeframe": "1h",
+        "roles": ["tactical"],
+        "positions": positions,
+        "proposedTrade": proposed_trade,
+    }
+
+    with patch("api.routes.ai._get_router", return_value=mock_ai_router):
+        with patch("api.routes.ai._get_session_factory", return_value=mock_session_factory):
+            response = client.post("/api/ai/evaluate/single", json=request_payload)
+
+    assert response.status_code == 200
+    call_kwargs = mock_ai_router.evaluate_opportunity.call_args.kwargs
+    assert call_kwargs["positions"] == positions
+    assert call_kwargs["proposed_trade"] == proposed_trade
+    assert call_kwargs["roles"] == [RoleName.TACTICAL]
+
+
 # =============================================================================
 # POST /api/ai/evaluate - Error Cases
 # =============================================================================

@@ -32,6 +32,8 @@ inputs to be current.
 | `exchange` | string | `bitfinex` | Exchange the market data is read from |
 | `roles` | string[] | all active | Roles to query |
 | `riskLimits` | object | — | Risk limits. Configuration, so no timestamp is required; **there is no authoritative server-side source for these yet**, so a request without them cannot be executable |
+| `positions` | object[] | — | Caller-supplied open positions for the strategist's hard risk check (issue #520); not provenance evidence |
+| `proposedTrade` | object | — | Caller-supplied proposed trade (`size`, `entry_price`, `stop_loss`) checked against the strategist's hard risk limits (issue #520) |
 | `buildContext` | bool | `true` | Assemble the context server-side. `false` restores the pre-#432 pass-through contract and reports `context: null` |
 | `maxContextAgeS` | number | `3600` | Freshness budget applied to every input; server-capped at `604800` (7 days), so a caller cannot widen the window until old data counts as fresh |
 
@@ -41,6 +43,11 @@ enforced, not merely documented — client indicators are dropped before the
 roles are called, because there is no authoritative indicator source to
 replace them with and an unrecorded, client-supplied input would undermine
 the provenance the snapshot promises.
+
+`positions` and `proposedTrade` are the caller's trade proposal rather than
+context evidence: they are forwarded to the strategist's hard risk checks in
+both context modes and are never part of the versioned snapshot, so they do not
+affect `context` provenance or executability.
 
 ## Where the context comes from
 

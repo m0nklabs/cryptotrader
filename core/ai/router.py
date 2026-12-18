@@ -187,6 +187,8 @@ class LLMRouter:
         indicators: dict | None = None,
         portfolio: dict | None = None,
         risk_limits: dict | None = None,
+        positions: list[dict] | None = None,
+        proposed_trade: dict | None = None,
         roles: list[RoleName] | None = None,
         db_session: AsyncSession | None = None,
     ) -> ConsensusDecision:
@@ -199,6 +201,8 @@ class LLMRouter:
             indicators: Computed indicator values.
             portfolio: Current portfolio state (for strategist).
             risk_limits: Risk parameters (for strategist).
+            positions: Caller-supplied open positions (for the strategist's hard risk check).
+            proposed_trade: Caller-supplied proposed trade checked against the risk limits.
             roles: Specific roles to query (default: all active).
             db_session: Optional database session for usage logging.
 
@@ -224,6 +228,10 @@ class LLMRouter:
             "portfolio": portfolio or {},
             "risk_limits": risk_limits or {},
         }
+        if positions is not None:
+            context["positions"] = positions
+        if proposed_trade is not None:
+            context["proposed_trade"] = proposed_trade
 
         # Dispatch to all roles in parallel with timeouts
         tasks = []
