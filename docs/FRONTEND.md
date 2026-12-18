@@ -114,10 +114,11 @@ The previously unused observability components are wired (issue #513):
   (`VIEW_IDS.SYSTEM_STATUS`) as a two-column grid. `SystemPanel` reads
   `/system/health` through `useHealthCheck`; `RateLimitPanel` shows the exchange
   rate limits and `useRateLimit` now fetches the proxied `/api/ratelimit/status`.
-- `ViewWrapper.tsx` wraps the Signals view list, combining `ErrorBoundary`,
-  `StatefulPanel` and `BackendUnavailable`: a render error degrades the list
-  instead of the view, and the list shows its fetch error and
-  `No active signals - markets are neutral` through the shared state.
+- `ViewWrapper.tsx` wraps the Signals view list (`SignalList.tsx`), combining
+  `ErrorBoundary`, `StatefulPanel` and `BackendUnavailable`: a render error in
+  the list is caught by the wrapper's boundary instead of escaping to the view,
+  and the list shows its fetch error and `No active signals - markets are neutral`
+  through the shared state.
 
 ### Adding a new view under the boundary
 

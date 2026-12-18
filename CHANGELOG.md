@@ -5,8 +5,9 @@
 - The System Status view now renders `SystemPanel` (health) and `RateLimitPanel`
   (exchange rate limits) instead of an inline key/value summary; `useRateLimit`
   calls the proxied `/api/ratelimit/status`.
-- The Signals view list renders through `ViewWrapper` (ErrorBoundary + StatefulPanel
-  + BackendUnavailable): a render error degrades the list, not the view, and the
+- The Signals view list moved to `SignalList.tsx` and renders through `ViewWrapper`
+  (ErrorBoundary + StatefulPanel + BackendUnavailable): a render error in the list
+  is caught by the wrapper's boundary instead of escaping to the view, and the
   error and empty states share one implementation.
 - New tests: `SystemPanel.test.tsx`, `RateLimitPanel.test.tsx` and
   `ViewWrapper.test.tsx` (11 tests).
