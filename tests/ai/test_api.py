@@ -40,7 +40,7 @@ def _executable_context():
         now=now,
         candles=[{"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5, "volume": 10.0}],
         candles_as_of=now,
-        portfolio={"total_value": 10000.0},
+        portfolio={"total_equity": 10000.0},
         portfolio_as_of=now,
         risk_limits={"max_order_notional": 1000.0},
     )
