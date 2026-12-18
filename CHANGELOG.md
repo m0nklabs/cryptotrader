@@ -8,6 +8,13 @@
 - `docs/OPERATIONS.md` gained a "Database migrations" section: backup first, apply as the
   `postgres` owner in the `pg-shared` container with `ON_ERROR_STOP=1`, and verify the app
   role's access afterwards.
+### OpportunityScore states go through StatefulPanel (#170)
+- `frontend/src/components/OpportunityScore.tsx` now renders its signal through
+  `StatefulPanel` instead of its own loading, error and empty blocks; a missing
+  signal shows `No signal available for <symbol>` and a failed fetch shows the
+  shared error state.
+- New test `frontend/src/__tests__/OpportunityScore.test.tsx` covers the rendered
+  signal, the empty state and the fetch error.
 ### AI portfolio context uses the keys the strategist reads (#517)
 - `api/routes/ai.py:_load_portfolio_context` now returns `total_equity` and
   `available_balance` (mapped from the snapshot's `cash_balance`) plus

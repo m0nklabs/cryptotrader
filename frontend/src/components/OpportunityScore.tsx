@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react'
 import { fetchSignal, fetchSignalHistory, type OpportunitySignal, type SignalHistory } from '../api/signals'
 import { DEFAULT_REFRESH_INTERVAL_MS } from '../lib/apiConfig'
 import SignalBreakdown from './SignalBreakdown'
+import StatefulPanel from './StatefulPanel'
 
 type Props = {
   symbol: string
@@ -15,78 +16,14 @@ type Props = {
   refreshIntervalMs?: number
 }
 
-export default function OpportunityScore({
-  symbol,
-  exchange = 'bitfinex',
-  refreshIntervalMs = DEFAULT_REFRESH_INTERVAL_MS,
-}: Props) {
-  const [signal, setSignal] = useState<OpportunitySignal | null>(null)
-  const [history, setHistory] = useState<SignalHistory[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [breakdownExpanded, setBreakdownExpanded] = useState(false)
+type SignalContentProps = {
+  signal: OpportunitySignal
+  history: SignalHistory[]
+  breakdownExpanded: boolean
+  onToggleBreakdown: () => void
+}
 
-  useEffect(() => {
-    let mounted = true
-
-    const load = async () => {
-      setLoading(true)
-      setError(null)
-
-      try {
-        const [currentSignal, signalHistory] = await Promise.all([
-          fetchSignal(symbol, exchange),
-          fetchSignalHistory(symbol, exchange, 24),
-        ])
-
-        if (mounted) {
-          setSignal(currentSignal)
-          setHistory(signalHistory)
-        }
-      } catch (err) {
-        if (mounted) {
-          setError(err instanceof Error ? err.message : 'Failed to load signal')
-        }
-      } finally {
-        if (mounted) {
-          setLoading(false)
-        }
-      }
-    }
-
-    load()
-    const interval = setInterval(load, refreshIntervalMs)
-
-    return () => {
-      mounted = false
-      clearInterval(interval)
-    }
-  }, [symbol, exchange, refreshIntervalMs])
-
-  if (loading && !signal) {
-    return (
-      <div className="rounded border border-gray-800 bg-gray-900 p-4 text-center text-sm text-gray-400">
-        Loading signal...
-      </div>
-    )
-  }
-
-  if (error) {
-    return (
-      <div className="rounded border border-red-800 bg-red-900/20 p-4 text-center text-sm text-red-400">
-        {error}
-      </div>
-    )
-  }
-
-  if (!signal) {
-    return (
-      <div className="rounded border border-gray-800 bg-gray-900 p-4 text-center text-sm text-gray-400">
-        No signal available for {symbol}
-      </div>
-    )
-  }
-
+function SignalContent({ signal, history, breakdownExpanded, onToggleBreakdown }: SignalContentProps) {
   // Color coding based on score
   const scoreColor =
     signal.score >= 61
@@ -155,8 +92,75 @@ export default function OpportunityScore({
       <SignalBreakdown
         signals={signal.signals}
         isExpanded={breakdownExpanded}
-        onToggle={() => setBreakdownExpanded(!breakdownExpanded)}
+        onToggle={onToggleBreakdown}
       />
     </div>
+  )
+}
+
+export default function OpportunityScore({
+  symbol,
+  exchange = 'bitfinex',
+  refreshIntervalMs = DEFAULT_REFRESH_INTERVAL_MS,
+}: Props) {
+  const [signal, setSignal] = useState<OpportunitySignal | null>(null)
+  const [history, setHistory] = useState<SignalHistory[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [breakdownExpanded, setBreakdownExpanded] = useState(false)
+
+  useEffect(() => {
+    let mounted = true
+
+    const load = async () => {
+      setLoading(true)
+      setError(null)
+
+      try {
+        const [currentSignal, signalHistory] = await Promise.all([
+          fetchSignal(symbol, exchange),
+          fetchSignalHistory(symbol, exchange, 24),
+        ])
+
+        if (mounted) {
+          setSignal(currentSignal)
+          setHistory(signalHistory)
+        }
+      } catch (err) {
+        if (mounted) {
+          setError(err instanceof Error ? err.message : 'Failed to load signal')
+        }
+      } finally {
+        if (mounted) {
+          setLoading(false)
+        }
+      }
+    }
+
+    load()
+    const interval = setInterval(load, refreshIntervalMs)
+
+    return () => {
+      mounted = false
+      clearInterval(interval)
+    }
+  }, [symbol, exchange, refreshIntervalMs])
+
+  return (
+    <StatefulPanel
+      isLoading={loading && !signal}
+      data={signal ? [signal] : []}
+      error={error}
+      emptyMessage={`No signal available for ${symbol}`}
+    >
+      {signal ? (
+        <SignalContent
+          signal={signal}
+          history={history}
+          breakdownExpanded={breakdownExpanded}
+          onToggleBreakdown={() => setBreakdownExpanded(!breakdownExpanded)}
+        />
+      ) : null}
+    </StatefulPanel>
   )
 }
