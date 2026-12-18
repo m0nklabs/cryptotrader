@@ -5,8 +5,8 @@ export function useRateLimit(exchange?: string) {
     queryKey: ['rateLimit', exchange],
     queryFn: async () => {
       const url = exchange
-        ? `/ratelimit/status?exchange=${exchange}`
-        : `/ratelimit/status`;
+        ? `/api/ratelimit/status?exchange=${exchange}`
+        : `/api/ratelimit/status`;
 
       const response = await fetch(url);
       if (!response.ok) {

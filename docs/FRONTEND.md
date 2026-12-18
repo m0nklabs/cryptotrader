@@ -106,6 +106,20 @@ theme. Keep it that way: no literal colours in fallback UI.
   the Alerts filter inputs are the examples). The remaining components still carry
   their own copies; migrate them the same way, one component per change.
 
+### Wired observability components
+
+The previously unused observability components are wired (issue #513):
+
+- `SystemPanel.tsx` and `RateLimitPanel.tsx` render in the System Status view
+  (`VIEW_IDS.SYSTEM_STATUS`) as a two-column grid. `SystemPanel` reads
+  `/system/health` through `useHealthCheck`; `RateLimitPanel` shows the exchange
+  rate limits and `useRateLimit` now fetches the proxied `/api/ratelimit/status`.
+- `ViewWrapper.tsx` wraps the Signals view list (`SignalList.tsx`), combining
+  `ErrorBoundary`, `StatefulPanel` and `BackendUnavailable`: a render error in
+  the list is caught by the wrapper's boundary instead of escaping to the view,
+  and the list shows its fetch error and `No active signals - markets are neutral`
+  through the shared state.
+
 ### Adding a new view under the boundary
 
 Add the view id to `VIEW_IDS` in `frontend/src/nav.ts`, then render it inside the
