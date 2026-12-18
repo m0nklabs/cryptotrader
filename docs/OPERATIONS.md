@@ -61,7 +61,7 @@ The former copilot stack (`ct-*-copilot`, ports 50000/50176/50787) and hermes st
     || { echo "backup failed or unreadable — do not migrate"; exit 1; }
 
   # Apply one migration as the owner, in one transaction, stopping on the first error
-  docker exec -i pg-shared psql -U postgres -d cryptotrader -X -q -v ON_ERROR_STOP=1 --single-transaction \
+  docker exec -i pg-shared psql -U postgres -d cryptotrader -X -q -v ON_ERROR_STOP=1 --single-transaction -f - \
     < db/migrations/00X_name.sql
   ```
 
