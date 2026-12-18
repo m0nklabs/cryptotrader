@@ -504,6 +504,19 @@ def test_evaluate_rejects_malformed_position_numeric_fields(client):
     assert response.status_code == 422
 
 
+def test_evaluate_rejects_overflowing_integer_numerics(client):
+    """A JSON integer too large for float is a 422, not an OverflowError 500 (#520 review)."""
+    payload = _strategist_request(proposedTrade={"size": 10**400})
+    response = client.post("/api/ai/evaluate", json=payload)
+    assert response.status_code == 422
+    assert "proposedTrade.size must be a finite number" in response.text
+
+    payload = _strategist_request(positions=[{"symbol": "BTCUSD", "notional": 10**400}])
+    response = client.post("/api/ai/evaluate", json=payload)
+    assert response.status_code == 422
+    assert "positions[0].notional must be a finite number" in response.text
+
+
 # =============================================================================
 # POST /api/ai/evaluate - Error Cases
 # =============================================================================
