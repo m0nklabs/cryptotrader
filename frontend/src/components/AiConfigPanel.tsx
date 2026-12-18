@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useProviders, useRoles, useUsage, useUpdateRole, useBudgetStatus, usePrompts, useActivatePrompt } from '../hooks/useAi'
 import { useAiStore } from '../stores/aiStore'
+import StatefulPanel from './StatefulPanel'
 import type { RoleName, SignalAction, ProviderStatus, RoleConfig, SystemPrompt, ConsensusDecision } from '../api/ai'
 
 /**
@@ -23,11 +24,11 @@ export function AiConfigPanel() {
   } = useAiStore()
 
   // Data fetching via React Query hooks
-  const { data: providers = [], isLoading: providersLoading } = useProviders()
-  const { data: roles = [], isLoading: rolesLoading } = useRoles()
+  const { data: providers = [], isLoading: providersLoading, error: providersError } = useProviders()
+  const { data: roles = [], isLoading: rolesLoading, error: rolesError } = useRoles()
   const { data: usage } = useUsage()
   const { data: budget } = useBudgetStatus('global')
-  const { data: prompts = [] } = usePrompts(selectedRole)
+  const { data: prompts = [], isLoading: promptsLoading, error: promptsError } = usePrompts(selectedRole)
 
   const updateRole = useUpdateRole()
   const activatePromptMut = useActivatePrompt()
@@ -51,11 +52,12 @@ export function AiConfigPanel() {
         <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
           Providers
         </h3>
-        {providersLoading ? (
-          <div className="text-zinc-500 animate-pulse">Loading providers…</div>
-        ) : providers.length === 0 ? (
-          <div className="text-zinc-500">No providers configured</div>
-        ) : (
+        <StatefulPanel
+          isLoading={providersLoading}
+          data={providers}
+          error={providersError?.message ?? null}
+          emptyMessage="No providers configured"
+        >
           <div className="grid grid-cols-2 gap-2">
             {providers.map((p: ProviderStatus) => (
               <div
@@ -72,7 +74,7 @@ export function AiConfigPanel() {
               </div>
             ))}
           </div>
-        )}
+        </StatefulPanel>
       </section>
 
       {/* Role Cards */}
@@ -80,11 +82,12 @@ export function AiConfigPanel() {
         <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
           Agent Roles
         </h3>
-        {rolesLoading ? (
-          <div className="text-zinc-500 animate-pulse">Loading roles…</div>
-        ) : roles.length === 0 ? (
-          <div className="text-zinc-500">No roles configured</div>
-        ) : (
+        <StatefulPanel
+          isLoading={rolesLoading}
+          data={roles}
+          error={rolesError?.message ?? null}
+          emptyMessage="No roles configured"
+        >
           <div className="flex flex-col gap-1.5">
             {roles.map((role: RoleConfig) => (
               <RoleCard
@@ -98,41 +101,48 @@ export function AiConfigPanel() {
               />
             ))}
           </div>
-        )}
+        </StatefulPanel>
       </section>
 
       {/* Prompts for selected role */}
-      {selectedRole && prompts.length > 0 && (
+      {selectedRole && (
         <section>
           <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
             Prompts — {selectedRole}
           </h3>
-          <div className="flex flex-col gap-1">
-            {prompts.map((prompt: SystemPrompt) => (
-              <div
-                key={prompt.id}
-                className={`flex items-center gap-2 rounded px-2 py-1.5 text-[10px] ${
-                  prompt.isActive
-                    ? 'bg-blue-900/30 border border-blue-500/50'
-                    : 'bg-zinc-800 border border-zinc-700'
-                }`}
-              >
-                <span className="font-mono text-zinc-300">v{prompt.version}</span>
-                <span className="text-zinc-400 truncate flex-1">{prompt.description || 'No description'}</span>
-                {prompt.isActive ? (
-                  <span className="text-blue-400 text-[9px]">ACTIVE</span>
-                ) : (
-                  <button
-                    onClick={() => handleActivatePrompt(prompt.id)}
-                    disabled={activatePromptMut.isPending}
-                    className="text-zinc-500 hover:text-blue-400 text-[9px] underline"
-                  >
-                    Activate
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
+          <StatefulPanel
+            isLoading={promptsLoading}
+            data={prompts}
+            error={promptsError?.message ?? null}
+            emptyMessage={`No prompts configured for ${selectedRole}`}
+          >
+            <div className="flex flex-col gap-1">
+              {prompts.map((prompt: SystemPrompt) => (
+                <div
+                  key={prompt.id}
+                  className={`flex items-center gap-2 rounded px-2 py-1.5 text-[10px] ${
+                    prompt.isActive
+                      ? 'bg-blue-900/30 border border-blue-500/50'
+                      : 'bg-zinc-800 border border-zinc-700'
+                  }`}
+                >
+                  <span className="font-mono text-zinc-300">v{prompt.version}</span>
+                  <span className="text-zinc-400 truncate flex-1">{prompt.description || 'No description'}</span>
+                  {prompt.isActive ? (
+                    <span className="text-blue-400 text-[9px]">ACTIVE</span>
+                  ) : (
+                    <button
+                      onClick={() => handleActivatePrompt(prompt.id)}
+                      disabled={activatePromptMut.isPending}
+                      className="text-zinc-500 hover:text-blue-400 text-[9px] underline"
+                    >
+                      Activate
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </StatefulPanel>
         </section>
       )}
 

@@ -1,6 +1,15 @@
 # Changelog
 
 ## 2026-12-18
+### AiConfigPanel states go through StatefulPanel (#170)
+- `frontend/src/components/AiConfigPanel.tsx` renders its Providers, Agent Roles and
+  Prompts sections through `StatefulPanel`; a failed fetch now shows the error instead
+  of reading as `No providers configured` / `No roles configured`, and the prompts
+  section shows an empty message when a selected role has no prompt versions.
+- New test `frontend/src/__tests__/AiConfigPanel.test.tsx` covers loaded, empty and
+  error states and the selected-role prompts.
+
+## 2026-12-18
 ### SystemPanel, RateLimitPanel and ViewWrapper wired into the dashboard (#513)
 - The System Status view now renders `SystemPanel` (health) and `RateLimitPanel`
   (exchange rate limits) instead of an inline key/value summary; `useRateLimit`
