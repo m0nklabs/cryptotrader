@@ -71,7 +71,7 @@ def test_fresh_context_is_executable() -> None:
         now=_NOW,
         candles=_candles(),
         candles_as_of=_NOW,
-        portfolio={"total_value": 10000.0, "cash_balance": 5000.0},
+        portfolio={"total_equity": 10000.0, "available_balance": 5000.0},
         portfolio_as_of=_NOW - timedelta(minutes=1),
         risk_limits={"max_order_notional": 1000.0},
     )
@@ -90,7 +90,7 @@ def test_missing_candles_block_the_evaluation() -> None:
         timeframe="1h",
         now=_NOW,
         candles=[],
-        portfolio={"total_value": 1.0},
+        portfolio={"total_equity": 1.0},
         portfolio_as_of=_NOW,
         risk_limits={"max_order_notional": 1.0},
     )
@@ -110,7 +110,7 @@ def test_stale_candles_block_the_evaluation() -> None:
         max_age_seconds=3600,
         candles=_candles(close_time=_NOW - timedelta(hours=5)),
         candles_as_of=_NOW - timedelta(hours=5),
-        portfolio={"total_value": 1.0},
+        portfolio={"total_equity": 1.0},
         portfolio_as_of=_NOW,
         risk_limits={"max_order_notional": 1.0},
     )
@@ -173,7 +173,7 @@ def test_missing_risk_limits_degrades_but_does_not_block() -> None:
         now=_NOW,
         candles=_candles(),
         candles_as_of=_NOW,
-        portfolio={"total_value": 1.0},
+        portfolio={"total_equity": 1.0},
         portfolio_as_of=_NOW,
         risk_limits={},
     )
@@ -191,7 +191,7 @@ def test_risk_limits_need_no_timestamp() -> None:
         now=_NOW,
         candles=_candles(),
         candles_as_of=_NOW,
-        portfolio={"total_value": 1.0},
+        portfolio={"total_equity": 1.0},
         portfolio_as_of=_NOW,
         risk_limits={"max_order_notional": 500.0},
         risk_limits_as_of=None,
@@ -208,7 +208,7 @@ def test_snapshot_serialises_to_json() -> None:
         now=_NOW,
         candles=_candles(),
         candles_as_of=_NOW,
-        portfolio={"total_value": 1.0},
+        portfolio={"total_equity": 1.0},
         portfolio_as_of=_NOW,
     )
 
@@ -311,7 +311,7 @@ def test_abstains_without_market_data(client, mock_ai_router, crud_mocks) -> Non
         patch(
             "api.routes.ai._load_portfolio_context",
             new_callable=AsyncMock,
-            return_value=({"total_value": 1000.0}, _NOW),
+            return_value=({"total_equity": 1000.0}, _NOW),
         ),
     ):
         response = _post_evaluate(client, mock_ai_router, {"symbol": "BTC/USD", "timeframe": "1h"})
@@ -339,7 +339,7 @@ def test_stale_market_data_never_reaches_a_provider(client, mock_ai_router, crud
         patch(
             "api.routes.ai._load_portfolio_context",
             new_callable=AsyncMock,
-            return_value=({"total_value": 1000.0}, _NOW),
+            return_value=({"total_equity": 1000.0}, _NOW),
         ),
     ):
         response = _post_evaluate(
@@ -368,7 +368,7 @@ def test_missing_risk_limits_clamp_the_consensus(client, mock_ai_router, crud_mo
         patch(
             "api.routes.ai._load_portfolio_context",
             new_callable=AsyncMock,
-            return_value=({"total_value": 1000.0}, now),
+            return_value=({"total_equity": 1000.0}, now),
         ),
     ):
         response = _post_evaluate(client, mock_ai_router, {"symbol": "BTC/USD", "timeframe": "1h"})
@@ -395,7 +395,7 @@ def test_complete_context_keeps_an_executable_verdict(client, mock_ai_router, cr
         patch(
             "api.routes.ai._load_portfolio_context",
             new_callable=AsyncMock,
-            return_value=({"total_value": 1000.0}, now),
+            return_value=({"total_equity": 1000.0}, now),
         ),
     ):
         response = _post_evaluate(
@@ -430,7 +430,7 @@ def test_server_context_reaches_the_router(client, mock_ai_router, crud_mocks) -
         patch(
             "api.routes.ai._load_portfolio_context",
             new_callable=AsyncMock,
-            return_value=({"total_value": 42.0}, now),
+            return_value=({"total_equity": 42.0}, now),
         ),
     ):
         _post_evaluate(
@@ -446,7 +446,7 @@ def test_server_context_reaches_the_router(client, mock_ai_router, crud_mocks) -
 
     call_kwargs = mock_ai_router.evaluate_opportunity.call_args.kwargs
     assert call_kwargs["candles"] == candles
-    assert call_kwargs["portfolio"] == {"total_value": 42.0}
+    assert call_kwargs["portfolio"] == {"total_equity": 42.0}
 
 
 def test_client_indicators_are_not_forwarded_with_a_server_context(client, mock_ai_router, crud_mocks) -> None:
@@ -466,7 +466,7 @@ def test_client_indicators_are_not_forwarded_with_a_server_context(client, mock_
         patch(
             "api.routes.ai._load_portfolio_context",
             new_callable=AsyncMock,
-            return_value=({"total_value": 1000.0}, now),
+            return_value=({"total_equity": 1000.0}, now),
         ),
     ):
         response = _post_evaluate(
@@ -559,7 +559,7 @@ def test_role_failures_are_reported(client, mock_ai_router, crud_mocks) -> None:
         patch(
             "api.routes.ai._load_portfolio_context",
             new_callable=AsyncMock,
-            return_value=({"total_value": 1000.0}, now),
+            return_value=({"total_equity": 1000.0}, now),
         ),
     ):
         response = _post_evaluate(
@@ -657,7 +657,7 @@ def test_abstention_persists_the_context_snapshot(client, mock_ai_router, crud_m
         patch(
             "api.routes.ai._load_portfolio_context",
             new_callable=AsyncMock,
-            return_value=({"total_value": 1000.0}, _NOW),
+            return_value=({"total_equity": 1000.0}, _NOW),
         ),
     ):
         response = _post_evaluate(client, mock_ai_router, {"symbol": "BTC/USD", "timeframe": "1h"})
@@ -682,7 +682,7 @@ def test_evaluated_decision_persists_the_context_snapshot(client, mock_ai_router
         patch(
             "api.routes.ai._load_portfolio_context",
             new_callable=AsyncMock,
-            return_value=({"total_value": 1000.0}, now),
+            return_value=({"total_equity": 1000.0}, now),
         ),
     ):
         response = _post_evaluate(
@@ -716,7 +716,7 @@ def test_risk_limits_containing_only_nulls_are_missing() -> None:
         now=_NOW,
         candles=_candles(),
         candles_as_of=_NOW,
-        portfolio={"total_value": 1000.0},
+        portfolio={"total_equity": 1000.0},
         portfolio_as_of=_NOW,
         risk_limits={"max_order_notional": None},
     )
@@ -734,7 +734,7 @@ def test_portfolio_containing_only_nulls_is_missing() -> None:
         now=_NOW,
         candles=_candles(),
         candles_as_of=_NOW,
-        portfolio={"total_value": None, "cash_balance": None},
+        portfolio={"total_equity": None, "available_balance": None},
         portfolio_as_of=_NOW,
         risk_limits={"max_order_notional": 500.0},
     )
@@ -751,7 +751,7 @@ def test_zero_limit_still_counts_as_evidence() -> None:
         now=_NOW,
         candles=_candles(),
         candles_as_of=_NOW,
-        portfolio={"total_value": 1000.0},
+        portfolio={"total_equity": 1000.0},
         portfolio_as_of=_NOW,
         risk_limits={"max_order_notional": 0.0},
     )
@@ -775,7 +775,7 @@ def test_persisted_audit_records_the_evaluated_values(client, mock_ai_router, cr
         patch(
             "api.routes.ai._load_portfolio_context",
             new_callable=AsyncMock,
-            return_value=({"total_value": 1000.0}, now),
+            return_value=({"total_equity": 1000.0}, now),
         ),
     ):
         response = _post_evaluate(
@@ -787,7 +787,7 @@ def test_persisted_audit_records_the_evaluated_values(client, mock_ai_router, cr
     assert response.status_code == 200, response.text
     evidence = _logged_snapshot(crud_mocks)["evidence"]
     assert evidence["risk_limits"] == {"max_order_notional": 500.0}
-    assert evidence["portfolio"]["total_value"] == 1000.0
+    assert evidence["portfolio"]["total_equity"] == 1000.0
     # The series is summarized rather than stored bar by bar.
     assert evidence["candles"]["count"] == 3
     assert evidence["candles"]["last_close"] is not None
@@ -807,7 +807,7 @@ def test_non_numeric_risk_limits_are_not_evidence() -> None:
         now=_NOW,
         candles=_candles(),
         candles_as_of=_NOW,
-        portfolio={"total_value": 1000.0},
+        portfolio={"total_equity": 1000.0},
         portfolio_as_of=_NOW,
         risk_limits={"max_order_notional": "not configured"},
     )
@@ -826,7 +826,7 @@ def test_non_finite_risk_limits_are_not_evidence() -> None:
             now=_NOW,
             candles=_candles(),
             candles_as_of=_NOW,
-            portfolio={"total_value": 1000.0},
+            portfolio={"total_equity": 1000.0},
             portfolio_as_of=_NOW,
             risk_limits={"max_order_notional": value},
         )
@@ -841,7 +841,7 @@ def test_boolean_risk_limits_are_not_evidence() -> None:
         now=_NOW,
         candles=_candles(),
         candles_as_of=_NOW,
-        portfolio={"total_value": 1000.0},
+        portfolio={"total_equity": 1000.0},
         portfolio_as_of=_NOW,
         risk_limits={"max_order_notional": True},
     )
@@ -866,7 +866,7 @@ def test_huge_integer_limit_abstains_instead_of_erroring(client, mock_ai_router,
         patch(
             "api.routes.ai._load_portfolio_context",
             new_callable=AsyncMock,
-            return_value=({"total_value": 1000.0}, now),
+            return_value=({"total_equity": 1000.0}, now),
         ),
     ):
         response = _post_evaluate(
@@ -895,7 +895,7 @@ def test_unrecognised_numeric_keys_are_not_limits() -> None:
         now=_NOW,
         candles=_candles(),
         candles_as_of=_NOW,
-        portfolio={"total_value": 1000.0},
+        portfolio={"total_equity": 1000.0},
         portfolio_as_of=_NOW,
         risk_limits={"max_order_notional": None, "version": 2},
     )
@@ -917,7 +917,7 @@ def test_recognised_cap_names_still_count() -> None:
             now=_NOW,
             candles=_candles(),
             candles_as_of=_NOW,
-            portfolio={"total_value": 1000.0},
+            portfolio={"total_equity": 1000.0},
             portfolio_as_of=_NOW,
             risk_limits={key: 1},
         )
@@ -936,7 +936,7 @@ def test_unknown_limits_abstain_at_the_http_boundary(client, mock_ai_router, cru
         patch(
             "api.routes.ai._load_portfolio_context",
             new_callable=AsyncMock,
-            return_value=({"total_value": 1000.0}, now),
+            return_value=({"total_equity": 1000.0}, now),
         ),
     ):
         response = _post_evaluate(
