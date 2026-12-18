@@ -10,6 +10,9 @@ import Sidebar from './components/Sidebar'
 import { VIEW_IDS, type ViewId } from './nav'
 import ErrorBoundary from './components/ErrorBoundary'
 import { ViewErrorFallback } from './components/ViewErrorFallback'
+import { ViewWrapper } from './components/ViewWrapper'
+import { SystemPanel } from './components/SystemPanel'
+import { RateLimitPanel } from './components/RateLimitPanel'
 import ShortcutHelp from './components/ShortcutHelp'
 import OpportunityScore from './components/OpportunityScore'
 import CoinDossier from './components/CoinDossier'
@@ -1674,11 +1677,11 @@ export default function App() {
           {/* Signals view */}
           {activeView === VIEW_IDS.SIGNALS && (
             <Panel title="Trading Signals" subtitle={`${signals.length} opportunities`}>
-              {signalsError ? (
-                <div className="text-xs text-red-500">{signalsError}</div>
-              ) : signals.length === 0 ? (
-                <div className="text-xs text-gray-500">No active signals - markets are neutral</div>
-              ) : (
+              <ViewWrapper
+                error={signalsError}
+                data={signals}
+                emptyMessage="No active signals - markets are neutral"
+              >
                 <div className="space-y-2">
                   {signals.map((sig, idx) => {
                     const sideColor = sig.side === 'BUY' ? 'text-green-500' : sig.side === 'SELL' ? 'text-red-500' : 'text-gray-500'
@@ -1717,7 +1720,7 @@ export default function App() {
                     <ArbitragePanel exchanges={['bitfinex', 'binance']} timeframe={chartTimeframe} />
                   </div>
                 </div>
-              )}
+              </ViewWrapper>
             </Panel>
           )}
 
@@ -1857,21 +1860,10 @@ export default function App() {
 
           {/* System Status view */}
           {activeView === VIEW_IDS.SYSTEM_STATUS && (
-            <Panel title="System Status">
-              {systemStatusError ? (
-                <div className="text-xs text-red-500">{systemStatusError}</div>
-              ) : systemStatus ? (
-                <div className="space-y-2">
-                  <Kvp k="Backend" v={systemStatus.backend.status === 'ok' ? '✓ OK' : '✗ Error'} />
-                  <Kvp k="Database" v={systemStatus.database.status === 'ok'
-                    ? `✓ ${systemStatus.database.latency_ms}ms`
-                    : '✗ Error'} />
-                  <Kvp k="Uptime" v={`${Math.floor((systemStatus.backend.uptime_seconds || 0) / 60)}m`} />
-                </div>
-              ) : (
-                <div className="text-xs text-gray-500">Loading...</div>
-              )}
-            </Panel>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <SystemPanel />
+              <RateLimitPanel />
+            </div>
           )}
 
           {/* Opportunities view - shows trading signals */}

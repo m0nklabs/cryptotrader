@@ -1,6 +1,15 @@
 # Changelog
 
 ## 2026-12-18
+### SystemPanel, RateLimitPanel and ViewWrapper wired into the dashboard (#513)
+- The System Status view now renders `SystemPanel` (health) and `RateLimitPanel`
+  (exchange rate limits) instead of an inline key/value summary; `useRateLimit`
+  calls the proxied `/api/ratelimit/status`.
+- The Signals view list renders through `ViewWrapper` (ErrorBoundary + StatefulPanel
+  + BackendUnavailable): a render error degrades the list, not the view, and the
+  error and empty states share one implementation.
+- New tests: `SystemPanel.test.tsx`, `RateLimitPanel.test.tsx` and
+  `ViewWrapper.test.tsx` (11 tests).
 ### Migration runner explains ownership failures; live procedure documented (#518)
 - `scripts/apply_migrations.py` prints an actionable hint when a migration fails on table
   or sequence ownership (the live `cryptotrader` role is not the owner of the existing
