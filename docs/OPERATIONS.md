@@ -55,10 +55,13 @@ The former copilot stack (`ct-*-copilot`, ports 50000/50176/50787) and hermes st
   #518). Apply as the owner instead, one file at a time, stopping on the first error:
 
   ```bash
-  # Backup first; stop unless pg_dump succeeds and the archive verifies
-  docker exec pg-shared pg_dump -U postgres -Fc cryptotrader > /tmp/cryptotrader-pre-migrations.dump \
-    && docker exec -i pg-shared pg_restore --list < /tmp/cryptotrader-pre-migrations.dump > /dev/null \
+  # Backup first into a private file (mktemp creates mode 0600); stop unless
+  # pg_dump succeeds and the archive verifies
+  BACKUP=$(mktemp /tmp/cryptotrader-pre-migrations-XXXXXX.dump) || exit 1
+  docker exec pg-shared pg_dump -U postgres -Fc cryptotrader > "$BACKUP" \
+    && docker exec -i pg-shared pg_restore --list < "$BACKUP" > /dev/null \
     || { echo "backup failed or unreadable — do not migrate"; exit 1; }
+  echo "backup: $BACKUP"
 
   # Apply one migration as the owner, in one transaction, stopping on the first error
   docker exec -i pg-shared psql -U postgres -d cryptotrader -X -q -v ON_ERROR_STOP=1 --single-transaction -f - \
