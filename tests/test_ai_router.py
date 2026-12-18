@@ -500,3 +500,82 @@ async def test_router_wall_clock_latency():
     # Allow generous bounds to tolerate scheduler jitter on busy CI runners
     # Key assertion: latency is much closer to max(100, 100) than sum(200)
     assert 50 <= decision.total_latency_ms < 400  # Generous for CI, but still validates parallel timing
+
+
+@pytest.mark.asyncio
+async def test_evaluate_opportunity_passes_trade_proposal_to_role_context(router):
+    """positions and proposed_trade reach every role's context when supplied (#520)."""
+    from unittest.mock import AsyncMock
+
+    from core.ai.roles.base import RoleRegistry
+    from core.ai.types import RoleConfig
+
+    mock_role = Mock()
+    mock_role.name = RoleName.TACTICAL
+    mock_role.weight = 1.0
+    mock_role.config = RoleConfig(
+        name=RoleName.TACTICAL,
+        provider=ProviderName.DEEPSEEK,
+        model="test",
+        system_prompt_id="test",
+        enabled=True,
+    )
+    RoleRegistry.register(mock_role)
+
+    positions = [{"symbol": "BTCUSD", "side": "long", "quantity": 0.01, "notional": 500.0}]
+    proposed_trade = {"size": 2.0, "entry_price": 50000.0, "stop_loss": 49000.0}
+    captured: dict = {}
+
+    async def capture(role, request, system_prompt, timeout):
+        captured["context"] = request.context
+        raise RuntimeError("stop after capture")
+
+    with patch.object(router, "_evaluate_role_with_timeout", new=AsyncMock(side_effect=capture)):
+        with patch("core.ai.prompts.registry.PromptRegistry.get_active", return_value=Mock(content="test")):
+            await router.evaluate_opportunity(
+                symbol="BTC/USD",
+                timeframe="1h",
+                portfolio={"total_equity": 1000.0, "available_balance": 900.0},
+                risk_limits={"max_risk_per_trade_pct": 0.01},
+                positions=positions,
+                proposed_trade=proposed_trade,
+            )
+
+    context = captured["context"]
+    assert context["positions"] == positions
+    assert context["proposed_trade"] == proposed_trade
+    assert context["portfolio"] == {"total_equity": 1000.0, "available_balance": 900.0}
+    assert context["risk_limits"] == {"max_risk_per_trade_pct": 0.01}
+
+
+@pytest.mark.asyncio
+async def test_evaluate_opportunity_omits_trade_proposal_when_not_supplied(router):
+    from unittest.mock import AsyncMock
+
+    from core.ai.roles.base import RoleRegistry
+    from core.ai.types import RoleConfig
+
+    mock_role = Mock()
+    mock_role.name = RoleName.TACTICAL
+    mock_role.weight = 1.0
+    mock_role.config = RoleConfig(
+        name=RoleName.TACTICAL,
+        provider=ProviderName.DEEPSEEK,
+        model="test",
+        system_prompt_id="test",
+        enabled=True,
+    )
+    RoleRegistry.register(mock_role)
+
+    captured: dict = {}
+
+    async def capture(role, request, system_prompt, timeout):
+        captured["context"] = request.context
+        raise RuntimeError("stop after capture")
+
+    with patch.object(router, "_evaluate_role_with_timeout", new=AsyncMock(side_effect=capture)):
+        with patch("core.ai.prompts.registry.PromptRegistry.get_active", return_value=Mock(content="test")):
+            await router.evaluate_opportunity(symbol="BTC/USD", timeframe="1h")
+
+    assert "positions" not in captured["context"]
+    assert "proposed_trade" not in captured["context"]

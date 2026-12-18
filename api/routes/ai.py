@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import ssl
 from datetime import datetime, timedelta, timezone
@@ -16,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Path as PathParam
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
@@ -442,6 +443,22 @@ class SystemPromptCreate(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+# Numeric fields the strategist's risk check and portfolio formatting read with
+# bare comparisons/float() calls; a malformed value would crash the strategist
+# role and let the remaining roles approve a trade without its veto.
+_POSITION_NUMERIC_FIELDS = ("quantity", "avg_entry_price", "unrealized_pnl", "notional")
+_PROPOSED_TRADE_NUMERIC_FIELDS = ("size", "entry_price", "stop_loss")
+
+
+def _is_finite_number(value: object) -> bool:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 class EvaluationRequest(BaseModel):
     """Multi-Brain evaluation request.
 
@@ -453,6 +470,10 @@ class EvaluationRequest(BaseModel):
     but an absent or unusable one forbids an executable verdict. Set
     ``build_context`` to ``False`` only for tooling that already owns a
     verified snapshot (the response then records ``context: null``).
+
+    ``positions`` and ``proposed_trade`` are the caller's trade proposal, not
+    context evidence: they reach the strategist's hard risk checks in both
+    context modes and are never part of the server-assembled snapshot.
     """
 
     symbol: str
@@ -462,6 +483,16 @@ class EvaluationRequest(BaseModel):
     indicators: dict | None = Field(None, alias="indicators")
     portfolio: dict | None = Field(None, alias="portfolio")
     risk_limits: dict | None = Field(None, alias="riskLimits")
+    positions: list[dict] | None = Field(
+        None,
+        alias="positions",
+        description="Caller-supplied open positions for the strategist's hard risk check.",
+    )
+    proposed_trade: dict | None = Field(
+        None,
+        alias="proposedTrade",
+        description="Caller-supplied proposed trade (size, entry_price, stop_loss) checked against the risk limits.",
+    )
     roles: list[str] | None = Field(None, alias="roles")
     build_context: bool = Field(True, alias="buildContext")
     max_context_age_s: float = Field(
@@ -475,6 +506,29 @@ class EvaluationRequest(BaseModel):
     )
 
     model_config = ConfigDict(populate_by_name=True)
+
+    @field_validator("positions")
+    @classmethod
+    def _validate_positions(cls, positions: list[dict] | None) -> list[dict] | None:
+        if positions is None:
+            return None
+        for index, position in enumerate(positions):
+            if not isinstance(position, dict):
+                raise ValueError(f"positions[{index}] must be an object")
+            for key in _POSITION_NUMERIC_FIELDS:
+                if key in position and not _is_finite_number(position[key]):
+                    raise ValueError(f"positions[{index}].{key} must be a finite number")
+        return positions
+
+    @field_validator("proposed_trade")
+    @classmethod
+    def _validate_proposed_trade(cls, trade: dict | None) -> dict | None:
+        if trade is None:
+            return None
+        for key in _PROPOSED_TRADE_NUMERIC_FIELDS:
+            if key in trade and not _is_finite_number(trade[key]):
+                raise ValueError(f"proposedTrade.{key} must be a finite number")
+        return trade
 
 
 class EvaluationResponse(BaseModel):
@@ -1192,6 +1246,10 @@ async def evaluate_opportunity(request: EvaluationRequest):
         indicators=None if context is not None else request.indicators,
         portfolio=dict(context.portfolio) if context is not None else request.portfolio,
         risk_limits=dict(context.risk_limits) if context is not None else request.risk_limits,
+        # The trade proposal is not provenance evidence: it reaches the
+        # strategist in both context modes (issue #520).
+        positions=request.positions,
+        proposed_trade=request.proposed_trade,
         roles=roles,
     )
 
@@ -1395,6 +1453,8 @@ async def evaluate_single_role(request: EvaluationRequest):
         indicators=request.indicators,
         portfolio=request.portfolio,
         risk_limits=request.risk_limits,
+        positions=request.positions,
+        proposed_trade=request.proposed_trade,
         roles=[role],
     )
 

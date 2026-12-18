@@ -184,3 +184,16 @@ components; implemented in PR #524.
 
 **What it does not authorize:** changing the rest of the dead-code policy or adding new
 observability features beyond wiring the existing components.
+
+## 2026-12-18 — HTTP evaluation routes take client-supplied positions and proposed trade
+
+**Source:** the operator, answering the session question in session `session-bf142a0c`
+on 2026-12-18: **"Client-supplied velden"** (issue #520).
+
+**What it authorizes:** adding optional `positions` and `proposedTrade` request fields to
+the HTTP evaluation routes and passing them into the strategist's role context, so
+callers that supply them get the hard risk-limit checks; server-assembled evaluations
+without them stay as before.
+
+**What it does not authorize:** loading open positions from the database, or treating
+those fields as provenance evidence in the versioned evaluation context.
