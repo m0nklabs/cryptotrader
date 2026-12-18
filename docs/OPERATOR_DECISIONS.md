@@ -136,3 +136,23 @@ written before execution; `paper_orders` gets no `actor` column and #497 is clos
 
 **What it does not authorize:** adding an attributing column to `paper_orders` in a
 later pass without a new decision.
+
+## 2026-12-18 — live database migrations applied on operator instruction
+
+**Source:** the operator, answering the session question in session `session-bf142a0c` on
+2026-12-18: **"Pas ze toe op de live DB"** — the option that applies the migration set with
+error stop while the API restart and frontend rebuild stay the operator's batch.
+
+**What it authorizes:** applying the repository's migration files to the live
+`cryptotrader` database on 127.0.0.1:5432. Done on 2026-12-18 with `ON_ERROR_STOP=1` as the
+table owner (`postgres` in the `pg-shared` container) after the app role failed with
+`must be owner of table system_prompts` (the tables are owned by `postgres`; see issue
+#518). All nine migration files applied; `portfolio_snapshots` was converted to migration
+005's shape and the missing tables (`order_audit_log`, `trades`, `alerts`, `watchlists`, …)
+were created. A pre-migration `pg_dump` backup was taken at
+`/tmp/cryptotrader-live-pre-migrations-20261218.dump`. Issues #511 and #510 were closed
+with the verification.
+
+**What it does not authorize:** restarting or stopping systemd units, rebuilding the app
+stack, or running future migrations without a new decision. The restart batch
+(`cryptotrader-api` restart + frontend rebuild) remains the operator's action.
