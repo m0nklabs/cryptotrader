@@ -402,6 +402,83 @@ def test_evaluate_single_passes_positions_and_proposed_trade(client, mock_ai_rou
     assert call_kwargs["roles"] == [RoleName.TACTICAL]
 
 
+def _strategist_request(**overrides):
+    payload = {
+        "symbol": "BTCUSD",
+        "timeframe": "1h",
+        "buildContext": False,
+        "roles": ["strategist"],
+        "portfolio": {"total_equity": 10000.0, "available_balance": 10000.0},
+        "riskLimits": {},
+        "positions": [],
+        "proposedTrade": {},
+    }
+    payload.update(overrides)
+    return payload
+
+
+def _post_with_real_strategist(client, mock_session_factory, mock_log_decision, payload):
+    """POST /evaluate with the real LLMRouter and StrategistRole, only externals mocked."""
+    from core.ai.consensus import ConsensusEngine
+    from core.ai.roles.base import RoleRegistry
+    from core.ai.roles.strategist import DEFAULT_STRATEGIST_CONFIG, StrategistRole
+    from core.ai.router import LLMRouter
+
+    original_roles = RoleRegistry._roles.copy()
+    RoleRegistry.clear()
+    RoleRegistry.register(StrategistRole(DEFAULT_STRATEGIST_CONFIG))
+    try:
+        router = LLMRouter(consensus_engine=ConsensusEngine(), min_roles_required=1)
+        with patch("api.routes.ai._get_router", return_value=router):
+            with patch("api.routes.ai._get_session_factory", return_value=mock_session_factory):
+                with patch("api.routes.ai.ai_crud.log_decision_with_usage", side_effect=mock_log_decision):
+                    with patch(
+                        "core.ai.prompts.registry.PromptRegistry.get_active",
+                        return_value=Mock(content="test"),
+                    ):
+                        return client.post("/api/ai/evaluate", json=payload)
+    finally:
+        RoleRegistry.clear()
+        for role in original_roles.values():
+            RoleRegistry.register(role)
+
+
+def test_evaluate_surfaces_strategist_veto_on_max_positions(client, ai_crud_mocks):
+    """A position at the max-positions limit yields a hard VETO through the HTTP route (#520)."""
+    mock_session_factory, mock_log_decision, _ = ai_crud_mocks
+    payload = _strategist_request(
+        riskLimits={"max_positions": 1},
+        positions=[{"symbol": "BTCUSD", "side": "long", "quantity": 0.01, "notional": 500.0}],
+    )
+
+    response = _post_with_real_strategist(client, mock_session_factory, mock_log_decision, payload)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["vetoedBy"] == "strategist"
+    assert data["verdicts"][0]["action"] == "VETO"
+    assert "Max positions limit reached: 1/1" in data["reasoning"]
+    assert data["finalAction"] == "NEUTRAL"
+
+
+def test_evaluate_surfaces_strategist_veto_on_trade_risk(client, ai_crud_mocks):
+    """An over-limit proposed trade yields a hard VETO through the HTTP route (#520)."""
+    mock_session_factory, mock_log_decision, _ = ai_crud_mocks
+    payload = _strategist_request(
+        riskLimits={"max_risk_per_trade_pct": 0.01},
+        proposedTrade={"size": 2.0, "entry_price": 50000.0, "stop_loss": 49000.0},
+    )
+
+    response = _post_with_real_strategist(client, mock_session_factory, mock_log_decision, payload)
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["vetoedBy"] == "strategist"
+    assert data["verdicts"][0]["action"] == "VETO"
+    assert "Trade risk 20.00% exceeds limit 1.00%" in data["reasoning"]
+    assert data["finalAction"] == "NEUTRAL"
+
+
 # =============================================================================
 # POST /api/ai/evaluate - Error Cases
 # =============================================================================
