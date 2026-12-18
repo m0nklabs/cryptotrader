@@ -1,6 +1,14 @@
 # Changelog
 
 ## 2026-12-18
+### AiEvaluationPanel states go through StatefulPanel (#170)
+- `frontend/src/components/AiEvaluationPanel.tsx` renders its loading, error, idle and
+  decision states through `StatefulPanel`, with an explicit idle message; the submit
+  button reads `Retry` after a failed evaluation.
+- New test `frontend/src/__tests__/AiEvaluationPanel.test.tsx` covers the idle, pending,
+  error and decision states.
+
+## 2026-12-18
 ### HTTP evaluation routes accept positions and a proposed trade (#520)
 - `EvaluationRequest` gained optional `positions` and `proposedTrade` fields;
   `POST /api/ai/evaluate` and `/api/ai/evaluate/single` forward them to the strategist's
