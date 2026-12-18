@@ -8,6 +8,16 @@
   shared error state.
 - New test `frontend/src/__tests__/OpportunityScore.test.tsx` covers the rendered
   signal, the empty state and the fetch error.
+### AI portfolio context uses the keys the strategist reads (#517)
+- `api/routes/ai.py:_load_portfolio_context` now returns `total_equity` and
+  `available_balance` (mapped from the snapshot's `cash_balance`) plus
+  `position_value`, `unrealized_pnl`, `realized_pnl`, `total_pnl` and
+  `quote_currency`. The strategist role reads `total_equity`/`available_balance`;
+  before this it saw zeros, so the per-trade and exposure risk-limit checks
+  could not fire.
+- AI evaluation tests now mock the real payload shape, and
+  `tests/test_ai_portfolio_context.py` feeds the loaded payload through
+  `format_portfolio_state` into the strategist's risk check.
 
 ## 2026-12-17
 ### Portfolio snapshots use one shape in schema.sql and migration 005 (#511)
