@@ -156,3 +156,31 @@ with the verification.
 **What it does not authorize:** restarting or stopping systemd units, rebuilding the app
 stack, or running future migrations without a new decision. The restart batch
 (`cryptotrader-api` restart + frontend rebuild) remains the operator's action.
+
+## 2026-12-18 — live database ownership transferred to cryptotrader on operator instruction
+
+**Source:** the operator, answering the session question in session `session-bf142a0c`
+on 2026-12-18: **"Ja, overdragen"**.
+
+**What it authorizes:** transferring ownership of the live `cryptotrader` database objects
+from `postgres` to the `cryptotrader` role so `python -m scripts.apply_migrations` works as
+the app role. Done on 2026-12-18 after a private `pg_dump` backup
+(`/tmp/cryptotrader-live-pre-ownership-JH4mP6.dump`, mode 0600, `pg_restore --list` ok):
+all 46 tables, 42 sequences and 125 indexes in `public` were assigned to `cryptotrader`
+as `postgres`, and the runner applied all nine migration files as `cryptotrader` with
+exit code 0 (issue #518 closed). `cryptotrader` has CREATE/USAGE on schema `public`.
+
+**What it does not authorize:** restarting or stopping systemd units (still the operator's
+restart batch) or changing the ownership of databases outside `cryptotrader`.
+
+## 2026-12-18 — the unused observability components are wired, not deleted
+
+**Source:** the operator, answering the session question in session `session-bf142a0c`
+on 2026-12-18: **"Wiren"** (issue #513).
+
+**What it authorizes:** wiring `SystemPanel` and `RateLimitPanel` into the System Status
+view and wrapping the Signals view list in `ViewWrapper` rather than deleting the three
+components; implemented in PR #524.
+
+**What it does not authorize:** changing the rest of the dead-code policy or adding new
+observability features beyond wiring the existing components.
