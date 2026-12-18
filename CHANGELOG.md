@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-18
+### OpportunityScore states go through StatefulPanel (#170)
+- `frontend/src/components/OpportunityScore.tsx` now renders its signal through
+  `StatefulPanel` instead of its own loading, error and empty blocks; a missing
+  signal shows `No signal available for <symbol>` and a failed fetch shows the
+  shared error state.
+- New test `frontend/src/__tests__/OpportunityScore.test.tsx` covers the rendered
+  signal, the empty state and the fetch error.
+
 ## 2026-12-17
 ### Portfolio snapshots use one shape in schema.sql and migration 005 (#511)
 - `db/schema.sql` now defines `portfolio_snapshots` with migration 005's columns
