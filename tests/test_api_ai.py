@@ -479,6 +479,31 @@ def test_evaluate_surfaces_strategist_veto_on_trade_risk(client, ai_crud_mocks):
     assert data["finalAction"] == "NEUTRAL"
 
 
+def test_evaluate_rejects_malformed_trade_proposal(client):
+    """Malformed numeric trade fields are a 422, not a crashed strategist role (#520 review)."""
+    payload = _strategist_request(
+        proposedTrade={"size": "2.0", "entry_price": 50000.0, "stop_loss": 49000.0},
+    )
+
+    response = client.post("/api/ai/evaluate", json=payload)
+
+    assert response.status_code == 422
+    assert "proposedTrade.size must be a finite number" in response.text
+
+
+def test_evaluate_rejects_malformed_position_numeric_fields(client):
+    payload = _strategist_request(positions=[{"symbol": "BTCUSD", "notional": None}])
+
+    response = client.post("/api/ai/evaluate", json=payload)
+
+    assert response.status_code == 422
+    assert "positions[0].notional must be a finite number" in response.text
+
+    payload = _strategist_request(positions=[{"symbol": "BTCUSD", "quantity": True}])
+    response = client.post("/api/ai/evaluate", json=payload)
+    assert response.status_code == 422
+
+
 # =============================================================================
 # POST /api/ai/evaluate - Error Cases
 # =============================================================================

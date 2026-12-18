@@ -6,6 +6,8 @@
   `POST /api/ai/evaluate` and `/api/ai/evaluate/single` forward them to the strategist's
   role context in both context modes, so its hard max-positions, exposure and per-trade
   risk checks can fire for callers that supply them.
+- Numeric position/trade fields must be finite numbers when present; malformed values
+  return `422` before dispatch instead of crashing the strategist role (fail-open risk).
 - `LLMRouter.evaluate_opportunity` adds `positions`/`proposed_trade` to the role context
   only when supplied. `docs/AI_EVALUATIONS.md` documents the fields; tests cover the
   route pass-through and the router context.

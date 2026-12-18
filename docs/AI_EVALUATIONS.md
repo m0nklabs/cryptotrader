@@ -49,6 +49,12 @@ context evidence: they are forwarded to the strategist's hard risk checks in
 both context modes and are never part of the versioned snapshot, so they do not
 affect `context` provenance or executability.
 
+The numeric fields the strategist reads (`quantity`, `avg_entry_price`,
+`unrealized_pnl`, `notional` on a position; `size`, `entry_price`, `stop_loss`
+on the trade) must be finite numbers when present; a malformed value is rejected
+with `422` before dispatch, so a bad payload cannot crash the strategist role
+and let the remaining roles approve a trade without its veto.
+
 ## Where the context comes from
 
 | Input | Source | Timestamp |

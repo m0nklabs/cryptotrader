@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import ssl
 from datetime import datetime, timedelta, timezone
@@ -16,7 +17,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Path as PathParam
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
@@ -442,6 +443,17 @@ class SystemPromptCreate(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
 
+# Numeric fields the strategist's risk check and portfolio formatting read with
+# bare comparisons/float() calls; a malformed value would crash the strategist
+# role and let the remaining roles approve a trade without its veto.
+_POSITION_NUMERIC_FIELDS = ("quantity", "avg_entry_price", "unrealized_pnl", "notional")
+_PROPOSED_TRADE_NUMERIC_FIELDS = ("size", "entry_price", "stop_loss")
+
+
+def _is_finite_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 class EvaluationRequest(BaseModel):
     """Multi-Brain evaluation request.
 
@@ -489,6 +501,29 @@ class EvaluationRequest(BaseModel):
     )
 
     model_config = ConfigDict(populate_by_name=True)
+
+    @field_validator("positions")
+    @classmethod
+    def _validate_positions(cls, positions: list[dict] | None) -> list[dict] | None:
+        if positions is None:
+            return None
+        for index, position in enumerate(positions):
+            if not isinstance(position, dict):
+                raise ValueError(f"positions[{index}] must be an object")
+            for key in _POSITION_NUMERIC_FIELDS:
+                if key in position and not _is_finite_number(position[key]):
+                    raise ValueError(f"positions[{index}].{key} must be a finite number")
+        return positions
+
+    @field_validator("proposed_trade")
+    @classmethod
+    def _validate_proposed_trade(cls, trade: dict | None) -> dict | None:
+        if trade is None:
+            return None
+        for key in _PROPOSED_TRADE_NUMERIC_FIELDS:
+            if key in trade and not _is_finite_number(trade[key]):
+                raise ValueError(f"proposedTrade.{key} must be a finite number")
+        return trade
 
 
 class EvaluationResponse(BaseModel):
