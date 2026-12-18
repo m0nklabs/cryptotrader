@@ -50,6 +50,13 @@ the provenance the snapshot promises.
 | `portfolio` | newest `portfolio_snapshots` row (account-wide since migration 005, issue #511) | `timestamp` |
 | `risk_limits` | the request body (configuration) | none, by design |
 
+The `portfolio` payload is mapped from the snapshot row onto the role contract:
+`total_equity`, `available_balance` (the snapshot's `cash_balance`), `position_value`,
+`unrealized_pnl`, `realized_pnl`, `total_pnl` and `quote_currency`. The strategist
+reads `total_equity` and `available_balance` for its hard risk-limit check; before
+issue #517 the loader emitted the old `total_value`/`cash_balance` names and the
+role saw zero equity.
+
 An input counts as provided only when it carries a value. A mapping whose
 entries are all `null` is missing evidence, not a limit: without that rule
 `riskLimits: {"max_order_notional": null}` would leave the snapshot

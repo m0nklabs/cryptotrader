@@ -919,14 +919,15 @@ async def _load_portfolio_context(
     """Read the newest portfolio snapshot.
 
     The snapshot table uses the migration 005 shape, which is account-wide; the
-    legacy per-exchange column is gone. The returned payload keeps the key names
-    the evaluation context has always carried.
+    legacy per-exchange column is gone. The payload uses the keys the strategist
+    role reads (total_equity, available_balance, ...), mapping the snapshot's
+    cash_balance to available_balance.
     """
     result = await db.execute(
         text(
             """
             SELECT total_equity, cash_balance, position_value,
-                   unrealized_pnl, realized_pnl, timestamp
+                   unrealized_pnl, realized_pnl, total_pnl, quote_currency, timestamp
             FROM portfolio_snapshots
             ORDER BY timestamp DESC
             LIMIT 1
@@ -937,11 +938,13 @@ async def _load_portfolio_context(
     if row is None:
         return {}, None
     portfolio = {
-        "total_value": float(row["total_equity"]),
-        "cash_balance": float(row["cash_balance"]),
-        "positions_value": float(row["position_value"]),
+        "total_equity": float(row["total_equity"]),
+        "available_balance": float(row["cash_balance"]),
+        "position_value": float(row["position_value"]),
         "unrealized_pnl": float(row["unrealized_pnl"]),
         "realized_pnl": float(row["realized_pnl"]),
+        "total_pnl": float(row["total_pnl"]),
+        "quote_currency": row["quote_currency"],
     }
     return portfolio, _as_utc(row["timestamp"])
 
