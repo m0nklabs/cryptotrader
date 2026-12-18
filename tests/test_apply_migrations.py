@@ -27,6 +27,7 @@ def test_other_errors_get_no_hint() -> None:
 
     assert migration_error_hint(exc) is None
 
+
 def test_apply_migration_prints_hint_and_rolls_back_on_ownership_error(tmp_path, capsys) -> None:
     migration = tmp_path / "001_test.sql"
     migration.write_text("ALTER TABLE system_prompts ADD COLUMN x integer;", encoding="utf-8")
