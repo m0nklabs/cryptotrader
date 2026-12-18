@@ -42,6 +42,32 @@ The former copilot stack (`ct-*-copilot`, ports 50000/50176/50787) and hermes st
 - If the unit file changed:
   - `sudo systemctl daemon-reload`
 
+## Database migrations
+
+- Apply migrations with `python -m scripts.apply_migrations` (all files) or
+  `python -m scripts.apply_migrations 00X_name.sql` (one file). The runner executes
+  the SQL with the role in `DATABASE_URL`.
+- On the live host the `cryptotrader` database's tables are owned by `postgres`, while
+  `DATABASE_URL` connects as `cryptotrader` (no superuser, owns no table). The runner then
+  fails on statements touching existing objects with `must be owner of table …` (issue
+  #518). Apply as the owner instead, one file at a time, stopping on the first error:
+
+  ```bash
+  # Backup first (custom format; verify with pg_restore --list)
+  docker exec pg-shared pg_dump -U postgres -Fc cryptotrader > /tmp/cryptotrader-pre-migrations.dump
+
+  # Apply one migration as the owner
+  docker exec -i pg-shared psql -U postgres -d cryptotrader -X -q -v ON_ERROR_STOP=1 \
+    < db/migrations/00X_name.sql
+  ```
+
+- The `pg-shared` container listens on `0.0.0.0:5432` on this host; the repo's
+  `docker-compose.yml` describes the containerised deployment path (`cryptotrader-postgres`
+  on `50432`) and is not what the live units use.
+- Verify afterwards that the new columns/tables exist and that the app role can read them
+  (`\dp`); `postgres`' default privileges grant `cryptotrader` rights on new tables
+  (measured 2026-12-18).
+
 ## Troubleshooting
 
 - Never print or log secrets (e.g. `DATABASE_URL`, API keys) when debugging; prefer checking service status/logs instead of echoing env vars.

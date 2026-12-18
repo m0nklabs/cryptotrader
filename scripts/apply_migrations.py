@@ -16,6 +16,21 @@ import os
 import sys
 from pathlib import Path
 
+OWNERSHIP_HINT = (
+    "Hint: the database role is not the owner of the existing tables or sequences. "
+    "Take a backup, then apply this migration as the table owner (on the live host: "
+    "the postgres role in the pg-shared container). See docs/OPERATIONS.md, "
+    "'Database migrations' (issue #518)."
+)
+
+
+def migration_error_hint(exc: Exception) -> str | None:
+    """Return an actionable hint for a permission/ownership failure, else None."""
+    message = str(exc).lower()
+    if "must be owner" in message or "permission denied" in message or "insufficient privilege" in message:
+        return OWNERSHIP_HINT
+    return None
+
 
 def apply_migration(migration_path: Path, engine) -> None:
     """Apply a single migration file."""
@@ -32,6 +47,9 @@ def apply_migration(migration_path: Path, engine) -> None:
     except Exception as e:
         raw.rollback()
         print(f"❌ Migration {migration_path.name} failed: {e}")
+        hint = migration_error_hint(e)
+        if hint:
+            print(hint)
         raise
     finally:
         try:

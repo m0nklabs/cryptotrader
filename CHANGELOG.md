@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-18
+### Migration runner explains ownership failures; live procedure documented (#518)
+- `scripts/apply_migrations.py` prints an actionable hint when a migration fails on table
+  or sequence ownership (the live `cryptotrader` role is not the owner of the existing
+  objects), pointing at the procedure in `docs/OPERATIONS.md`.
+- `docs/OPERATIONS.md` gained a "Database migrations" section: backup first, apply as the
+  `postgres` owner in the `pg-shared` container with `ON_ERROR_STOP=1`, and verify the app
+  role's access afterwards.
+
 ## 2026-12-17
 ### Portfolio snapshots use one shape in schema.sql and migration 005 (#511)
 - `db/schema.sql` now defines `portfolio_snapshots` with migration 005's columns
