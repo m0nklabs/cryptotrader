@@ -8,7 +8,9 @@ This document covers how to run the `cryptotrader` dashboard and related v2 comp
 - Frontend dashboard: `5176` (`cryptotrader-frontend.service`, `vite preview`; proxies `/api` → `127.0.0.1:8000`)
   - LAN URL example (if host is `192.168.1.6`): `http://192.168.1.6:5176/`
 - Legacy dashboard API: `8787` (`cryptotrader-dashboard-api.service`; serves `/api/wallet/balances`, see issue #452)
-- PostgreSQL (docker container `cryptotrader-postgres`): `50432`
+- PostgreSQL: the live host uses the shared docker container `pg-shared` (`postgres:16-alpine`)
+  on `5432`; the compose deployment uses `cryptotrader-postgres` on `50432` (see
+  [DOCKER.md](DOCKER.md)) and is not what the live units use
 
 Notes:
 
@@ -37,7 +39,7 @@ The former copilot stack (`ct-*-copilot`, ports 50000/50176/50787) and hermes st
 ## Common checks
 
 - Verify port is listening:
-  - `ss -tulpen | grep -E '50432|8000|8787|5176'`
+  - `ss -tulpen | grep -E '5432|50432|8000|8787|5176'`
 
 - If the unit file changed:
   - `sudo systemctl daemon-reload`
@@ -53,17 +55,21 @@ The former copilot stack (`ct-*-copilot`, ports 50000/50176/50787) and hermes st
   #518). Apply as the owner instead, one file at a time, stopping on the first error:
 
   ```bash
-  # Backup first (custom format; verify with pg_restore --list)
-  docker exec pg-shared pg_dump -U postgres -Fc cryptotrader > /tmp/cryptotrader-pre-migrations.dump
+  # Backup first; stop unless pg_dump succeeds and the archive verifies
+  docker exec pg-shared pg_dump -U postgres -Fc cryptotrader > /tmp/cryptotrader-pre-migrations.dump \
+    && docker exec -i pg-shared pg_restore --list < /tmp/cryptotrader-pre-migrations.dump > /dev/null \
+    || { echo "backup failed or unreadable — do not migrate"; exit 1; }
 
-  # Apply one migration as the owner
-  docker exec -i pg-shared psql -U postgres -d cryptotrader -X -q -v ON_ERROR_STOP=1 \
+  # Apply one migration as the owner, in one transaction, stopping on the first error
+  docker exec -i pg-shared psql -U postgres -d cryptotrader -X -q -v ON_ERROR_STOP=1 --single-transaction \
     < db/migrations/00X_name.sql
   ```
 
-- The `pg-shared` container listens on `0.0.0.0:5432` on this host; the repo's
-  `docker-compose.yml` describes the containerised deployment path (`cryptotrader-postgres`
-  on `50432`) and is not what the live units use.
+- `--single-transaction` makes `ON_ERROR_STOP=1` roll back the whole file when a statement
+  fails; the migration files have no transaction wrapper of their own.
+  `scripts/apply_migrations.py` already runs each file in one transaction and rolls back on
+  failure. A migration that needs a non-transactional statement (e.g. `CREATE INDEX
+  CONCURRENTLY`) must run without `--single-transaction`, statement by statement.
 - Verify afterwards that the new columns/tables exist and that the app role can read them
   (`\dp`); `postgres`' default privileges grant `cryptotrader` rights on new tables
   (measured 2026-12-18).
@@ -82,15 +88,20 @@ The former copilot stack (`ct-*-copilot`, ports 50000/50176/50787) and hermes st
   - Add manual spacing between runs if you are triggering multiple backfills.
     - Example: `sleep 5 && python -m core.market_data.bitfinex_backfill --symbol BTCUSD --timeframe 1h --resume`
 
-### Postgres container (docker compose)
+### Postgres container
 
-- DB endpoint: `localhost:50432` (docker container `cryptotrader-postgres`, `postgres:16`)
-- Databases: `cryptotrader` (live, used via `DATABASE_URL` in `.env`), `cryptotrader_archive_20260602` (frozen 2026-06-02 snapshot), `cryptotrader_test` (empty).
+- Live host (measured 2026-12-18): shared container `pg-shared` (`postgres:16-alpine`) on
+  `0.0.0.0:5432`; `DATABASE_URL` in `.env` connects here. Databases: `cryptotrader` (live),
+  `cryptotrader_archive_20260602` (frozen 2026-06-02 snapshot), `cryptotrader_test` (empty).
+- Compose deployment (not what the live units use): container `cryptotrader-postgres`
+  (`postgres:16`) on `localhost:50432`, see [DOCKER.md](DOCKER.md) and `docker-compose.yml`.
 - Keep only one Postgres container for this repo; connect to the existing one instead of creating a second DB.
-- Check status: `docker compose ps`
-- Tail logs: `docker compose logs -f postgres`
-- Quick health query: `docker compose exec postgres sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1;"'`
-- Restart the DB container if needed: `docker compose restart postgres`
+- Live status: `docker ps --filter name=pg-shared`; logs: `docker logs -f pg-shared`;
+  health: `docker exec pg-shared psql -U postgres -d cryptotrader -c 'SELECT 1;'`;
+  restart (operator action): `docker restart pg-shared`.
+- Compose equivalents: `docker compose ps`, `docker compose logs -f postgres`,
+  `docker compose exec postgres sh -lc 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "SELECT 1;"'`,
+  `docker compose restart postgres`.
 
 ### systemd --user timers/services
 

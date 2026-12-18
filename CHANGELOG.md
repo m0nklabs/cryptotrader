@@ -7,7 +7,10 @@
   objects), pointing at the procedure in `docs/OPERATIONS.md`.
 - `docs/OPERATIONS.md` gained a "Database migrations" section: backup first, apply as the
   `postgres` owner in the `pg-shared` container with `ON_ERROR_STOP=1`, and verify the app
-  role's access afterwards.
+  role's access afterwards. The procedure gates on a successful `pg_dump` plus
+  `pg_restore --list` validation, runs each file with `--single-transaction`, and
+  distinguishes the live `pg-shared:5432` database from the compose
+  `cryptotrader-postgres:50432` references elsewhere in the document.
 ### OpportunityScore states go through StatefulPanel (#170)
 - `frontend/src/components/OpportunityScore.tsx` now renders its signal through
   `StatefulPanel` instead of its own loading, error and empty blocks; a missing
