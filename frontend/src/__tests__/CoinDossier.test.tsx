@@ -107,4 +107,24 @@ describe('CoinDossier panel states (#170)', () => {
     expect(await screen.findByText('Queue failed: 500')).toBeTruthy()
     expect(screen.getByText('BTCUSD')).toBeTruthy()
   })
+
+  it('keeps the empty state and its queue button when the queue action fails', async () => {
+    const fetchMock = mockFetch({ latest: () => jsonResponse({ entries: [] }) })
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((url: string) => {
+      if (url.startsWith('/dossier/generate-all')) {
+        return jsonResponse({}, false, 500)
+      }
+      return base(url)
+    })
+
+    render(<CoinDossier exchange="bitfinex" />)
+    expect(await screen.findByText('No Dossiers Yet')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /Queue All Dossiers/ }))
+
+    expect(await screen.findByText('Queue failed: 500')).toBeTruthy()
+    expect(screen.getByText('No Dossiers Yet')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Queue All Dossiers/ })).toBeTruthy()
+  })
 })

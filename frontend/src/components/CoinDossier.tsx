@@ -377,6 +377,14 @@ function QueueProgress({ status }: { status: QueueStatus }) {
   )
 }
 
+function ErrorBanner({ message }: { message: string }) {
+  return (
+    <div className="rounded-lg bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-400">
+      {message}
+    </div>
+  )
+}
+
 function EmptyState({ onGenerate, generating }: { onGenerate: () => void; generating: boolean }) {
   return (
     <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -422,6 +430,7 @@ export default function CoinDossier({ exchange }: CoinDossierProps) {
   const [generating, setGenerating] = useState(false)
   const [generatingSymbol, setGeneratingSymbol] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
   const [queueStatus, setQueueStatus] = useState<QueueStatus | null>(null)
   const [sortMode, setSortMode] = useState<SortMode>('alpha')
 
@@ -435,14 +444,20 @@ export default function CoinDossier({ exchange }: CoinDossierProps) {
       if (!res.ok) {
         if (res.status === 404) {
           setEntries([])
+          setError(null)
+          setLoadError(null)
           return
         }
         throw new Error(`Failed to fetch: ${res.status}`)
       }
       const data = await res.json()
       setEntries(data.entries || [])
+      setError(null)
+      setLoadError(null)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load dossiers')
+      const message = err instanceof Error ? err.message : 'Failed to load dossiers'
+      setError(message)
+      setLoadError(message)
     } finally {
       setLoading(false)
     }
@@ -557,11 +572,17 @@ export default function CoinDossier({ exchange }: CoinDossierProps) {
   return (
     <StatefulPanel
       isLoading={loading}
-      // With loaded dossiers an error keeps the list usable via the sidebar
-      // banner; only an error before any entries replaces the empty state.
-      error={sortedEntries.length === 0 ? error : null}
+      // Only a failed latest-fetch with no entries replaces the empty state; an
+      // action error keeps the empty state (with its queue button) or the loaded
+      // list visible alongside the banner.
+      error={sortedEntries.length === 0 ? loadError : null}
       data={sortedEntries}
-      renderEmpty={() => <EmptyState onGenerate={handleGenerateAll} generating={generating} />}
+      renderEmpty={() => (
+        <div className="space-y-3">
+          {error && <ErrorBanner message={error} />}
+          <EmptyState onGenerate={handleGenerateAll} generating={generating} />
+        </div>
+      )}
     >
     <div className="flex gap-4 h-full min-h-0">
       {/* Left sidebar — coin list */}
@@ -603,11 +624,7 @@ export default function CoinDossier({ exchange }: CoinDossierProps) {
           <QueueProgress status={queueStatus} />
         )}
 
-        {error && (
-          <div className="rounded-lg bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-400">
-            {error}
-          </div>
-        )}
+        {error && <ErrorBanner message={error} />}
 
         {sortedEntries.map((entry) => (
           <CoinCard
