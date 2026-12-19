@@ -63,17 +63,20 @@ describe('RateLimitPanel (#513)', () => {
   })
 
   it('shows the shared loading state while rate limits are pending', () => {
+    const refetch = vi.fn()
     mocks.useRateLimit.mockReturnValue({
       data: undefined,
       isLoading: true,
       error: null,
-      refetch: vi.fn(),
+      refetch,
     })
 
     render(<RateLimitPanel />)
 
     expect(screen.getByText('Rate Limits')).toBeTruthy()
     expect(screen.getByText('Loading...')).toBeTruthy()
+    fireEvent.click(screen.getByTitle('Refresh rate limits'))
+    expect(refetch).toHaveBeenCalledTimes(1)
   })
 
   it('shows the error state when the rate limit fetch fails', () => {
