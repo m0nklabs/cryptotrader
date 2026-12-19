@@ -67,14 +67,18 @@ describe('AiEvaluationPanel panel states (#170)', () => {
   })
 
   it('shows the error message and a Retry control instead of the idle message', () => {
+    const mutate = vi.fn()
     mocks.useEvaluate.mockReturnValue(
-      evaluateState({ isError: true, error: new Error('Provider timeout') }),
+      evaluateState({ isError: true, error: new Error('Provider timeout'), mutate }),
     )
 
     render(<AiEvaluationPanel />)
 
     expect(screen.getByText('Provider timeout')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(mutate).toHaveBeenCalledTimes(1)
+    expect(screen.getByText('Provider timeout')).toBeTruthy()
     expect(screen.queryByText('Run an evaluation to see the consensus decision')).toBeNull()
   })
 
@@ -98,5 +102,28 @@ describe('AiEvaluationPanel panel states (#170)', () => {
       { symbol: 'BTC/USDT', timeframe: '1h', roles: undefined },
       expect.anything(),
     )
+  })
+
+  it('shows the error instead of a stale decision when a later evaluation fails', () => {
+    const mutate = vi.fn(
+      (_request: unknown, options?: { onSuccess?: (result: ConsensusDecision) => void }) => {
+        options?.onSuccess?.(decision)
+      },
+    )
+    mocks.useEvaluate.mockReturnValue(evaluateState({ mutate }))
+
+    render(<AiEvaluationPanel />)
+    fireEvent.click(screen.getByRole('button', { name: 'Evaluate' }))
+    expect(screen.getByText('Consensus Decision')).toBeTruthy()
+
+    mocks.useEvaluate.mockReturnValue(
+      evaluateState({ isError: true, error: new Error('Retry failed'), mutate: vi.fn() }),
+    )
+    fireEvent.change(screen.getByPlaceholderText('Symbol (e.g., BTC/USDT)'), {
+      target: { value: 'ETH/USDT' },
+    })
+
+    expect(screen.getByText('Retry failed')).toBeTruthy()
+    expect(screen.queryByText('Consensus Decision')).toBeNull()
   })
 })

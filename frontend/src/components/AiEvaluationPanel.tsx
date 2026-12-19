@@ -130,7 +130,7 @@ export default function AiEvaluationPanel() {
       <StatefulPanel
         isLoading={evaluate.isPending}
         error={evaluate.isError ? (evaluate.error?.message ?? 'Evaluation failed') : null}
-        data={decision ? [decision] : []}
+        data={!evaluate.isError && decision ? [decision] : []}
         emptyMessage="Run an evaluation to see the consensus decision"
       >
         {decision && (
