@@ -70,6 +70,24 @@ describe('CoinDossier panel states (#170)', () => {
     expect(screen.queryByText('No Dossiers Yet')).toBeNull()
   })
 
+  it('clears the fetch error when a later latest fetch returns no dossiers', async () => {
+    let latestCalls = 0
+    mockFetch({
+      latest: () => {
+        latestCalls += 1
+        return latestCalls === 1 ? jsonResponse({}, false, 500) : jsonResponse({ entries: [] })
+      },
+    })
+
+    const { rerender } = render(<CoinDossier exchange="bitfinex" />)
+    expect(await screen.findByText('Failed to fetch: 500')).toBeTruthy()
+
+    rerender(<CoinDossier exchange="binance" />)
+
+    expect(await screen.findByText('No Dossiers Yet')).toBeTruthy()
+    expect(screen.queryByText('Failed to fetch: 500')).toBeNull()
+  })
+
   it('shows the empty state with its queue action when there are no dossiers', async () => {
     mockFetch({ latest: () => jsonResponse({ entries: [] }) })
 
