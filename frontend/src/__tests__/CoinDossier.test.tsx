@@ -127,4 +127,23 @@ describe('CoinDossier panel states (#170)', () => {
     expect(screen.getByText('No Dossiers Yet')).toBeTruthy()
     expect(screen.getByRole('button', { name: /Queue All Dossiers/ })).toBeTruthy()
   })
+
+  it('keeps the loaded list with a banner when a later latest fetch fails', async () => {
+    let latestCalls = 0
+    mockFetch({
+      latest: () => {
+        latestCalls += 1
+        return latestCalls === 1 ? jsonResponse({ entries: [entry] }) : jsonResponse({}, false, 502)
+      },
+    })
+
+    const { rerender } = render(<CoinDossier exchange="bitfinex" />)
+    expect(await screen.findByText('BTCUSD')).toBeTruthy()
+
+    rerender(<CoinDossier exchange="binance" />)
+
+    expect(await screen.findByText('Failed to fetch: 502')).toBeTruthy()
+    expect(screen.getByText('BTCUSD')).toBeTruthy()
+    expect(screen.queryByText('No Dossiers Yet')).toBeNull()
+  })
 })

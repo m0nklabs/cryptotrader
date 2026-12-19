@@ -8,7 +8,8 @@
   All Dossiers button through `renderEmpty`, and an action error keeps the empty state
   or the loaded list visible alongside the banner.
 - New test `frontend/src/__tests__/CoinDossier.test.tsx` covers the loading, load-error,
-  empty, list, empty-state action error and loaded-list action error states.
+  empty, list, empty-state action error, loaded-list action error and failed-refetch
+  states.
 
 ## 2026-12-18
 ### AiEvaluationPanel states go through StatefulPanel (#170)
