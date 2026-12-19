@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useEvaluate, useRoles } from '../hooks/useAi'
+import StatefulPanel from './StatefulPanel'
 import type {
   SignalAction,
   RoleName,
@@ -120,37 +121,20 @@ export default function AiEvaluationPanel() {
                 : 'bg-blue-600 hover:bg-blue-700 text-white'
             }`}
           >
-            {evaluate.isPending ? 'Evaluating…' : 'Evaluate'}
+            {evaluate.isPending ? 'Evaluating…' : evaluate.isError ? 'Retry' : 'Evaluate'}
           </button>
         </div>
       </section>
 
-      {/* Loading State */}
-      {evaluate.isPending && (
-        <div className="text-center text-zinc-400 animate-pulse">
-          Running Multi-Brain evaluation…
-        </div>
-      )}
-
-      {/* Error Display */}
-      {evaluate.isError && (
-        <section>
-          <div className="rounded bg-red-900/20 border border-red-500/50 px-3 py-2">
-            <div className="font-semibold text-red-400 mb-1">Error</div>
-            <div className="text-zinc-300">{evaluate.error?.message ?? 'Evaluation failed'}</div>
-            <button
-              onClick={handleEvaluate}
-              className="mt-2 text-xs text-red-400 hover:text-red-300 underline"
-            >
-              Retry
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* Consensus Decision */}
-      {decision && (
-        <>
+      {/* Loading, error, idle and decision states share one implementation */}
+      <StatefulPanel
+        isLoading={evaluate.isPending}
+        error={evaluate.isError ? (evaluate.error?.message ?? 'Evaluation failed') : null}
+        data={!evaluate.isError && decision ? [decision] : []}
+        emptyMessage="Run an evaluation to see the consensus decision"
+      >
+        {decision && (
+          <>
           <section>
             <h3 className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400 mb-2">
               Consensus Decision
@@ -187,8 +171,9 @@ export default function AiEvaluationPanel() {
               ))}
             </div>
           </section>
-        </>
-      )}
+          </>
+        )}
+      </StatefulPanel>
     </div>
   )
 }

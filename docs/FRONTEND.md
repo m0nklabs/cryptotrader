@@ -87,7 +87,7 @@ theme. Keep it that way: no literal colours in fallback UI.
   that used to work.
 - These boundaries catch render and lifecycle errors. Async failures (a rejected
   fetch, an unreachable backend) are handled per view; aligning those onto
-  `StatefulPanel`/`ViewWrapper` is item 2 of issue #170. Eight panels are migrated:
+  `StatefulPanel`/`ViewWrapper` is item 2 of issue #170. Nine panels are migrated:
   `TradeHistory.tsx` renders both of its tables through `StatefulPanel`,
   `PortfolioDashboard.tsx` renders its open-positions table the same way,
   `Watchlist.tsx` renders its sidebar list, detail pane and items table through it,
@@ -99,11 +99,13 @@ theme. Keep it that way: no literal colours in fallback UI.
   `OpportunityScore.tsx` renders its score card, sparkline and breakdown through it,
   with a distinct empty message (`No signal available for <symbol>`). `AiConfigPanel.tsx`
   renders its Providers, Agent Roles and Prompts sections through `StatefulPanel`, with
-  fetch errors shown instead of an empty list. In each, loading,
+  fetch errors shown instead of an empty list. `AiEvaluationPanel.tsx` renders the
+  evaluation result, loading and error states through `StatefulPanel`; the form stays
+  outside and its submit button reads `Retry` after a failed evaluation. In each, loading,
   empty, filtered-empty, backend-unavailable and error have one implementation, and
   a failed fetch no longer reads as an empty history, a flat book, an empty
   watchlist, an empty alert list, no spreads, a missing opportunity signal or
-  no providers/roles. Keep
+  no providers/roles or an idle evaluation trigger. Keep
   panel controls outside the panel when
   hiding them would strand the operator (the Opportunity Explorer filter buttons and
   the Alerts filter inputs are the examples). The remaining components still carry
