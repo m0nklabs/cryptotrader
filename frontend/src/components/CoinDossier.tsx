@@ -11,6 +11,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import StatefulPanel from './StatefulPanel'
 
 // -----------------------------------------------------------------------
 // Types
@@ -553,19 +554,13 @@ export default function CoinDossier({ exchange }: CoinDossierProps) {
 
   const selectedEntry = history[historyIndex] || entries.find((e) => e.symbol === selectedSymbol)
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center py-16">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-blue-500/30 border-t-blue-500" />
-      </div>
-    )
-  }
-
-  if (entries.length === 0) {
-    return <EmptyState onGenerate={handleGenerateAll} generating={generating} />
-  }
-
   return (
+    <StatefulPanel
+      isLoading={loading}
+      error={error}
+      data={sortedEntries}
+      renderEmpty={() => <EmptyState onGenerate={handleGenerateAll} generating={generating} />}
+    >
     <div className="flex gap-4 h-full min-h-0">
       {/* Left sidebar — coin list */}
       <div className="w-72 flex-shrink-0 space-y-2 overflow-y-auto rounded-lg border border-gray-700/50 bg-gray-900/50 p-3">
@@ -604,12 +599,6 @@ export default function CoinDossier({ exchange }: CoinDossierProps) {
         {/* Queue progress bar */}
         {queueStatus && queueStatus.state !== 'idle' && (
           <QueueProgress status={queueStatus} />
-        )}
-
-        {error && (
-          <div className="rounded-lg bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-400">
-            {error}
-          </div>
         )}
 
         {sortedEntries.map((entry) => (
@@ -805,5 +794,6 @@ export default function CoinDossier({ exchange }: CoinDossierProps) {
         )}
       </div>
     </div>
+    </StatefulPanel>
   )
 }

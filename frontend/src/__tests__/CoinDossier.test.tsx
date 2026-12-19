@@ -1,0 +1,91 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { render, screen } from '@testing-library/react'
+import CoinDossier from '../components/CoinDossier'
+
+const entry = {
+  id: 1,
+  exchange: 'bitfinex',
+  symbol: 'BTCUSD',
+  entry_date: '2026-12-18',
+  price: 90000,
+  change_24h: 1.5,
+  change_7d: 2.0,
+  volume_24h: 1000,
+  rsi: 55,
+  macd_signal: 'bullish',
+  ema_trend: 'up',
+  support_level: 88000,
+  resistance_level: 92000,
+  signal_score: 3,
+  stats_summary: 'Steady uptrend',
+  predicted_direction: 'up',
+  predicted_target: 95000,
+  predicted_timeframe: '1d',
+  prediction_correct: null,
+  model_used: 'test',
+  tokens_used: 100,
+  generation_time_ms: 1000,
+  created_at: null,
+}
+
+function jsonResponse(body: unknown, ok = true, status = 200) {
+  return Promise.resolve({ ok, status, json: async () => body } as Response)
+}
+
+function mockFetch({ latest }: { latest: () => Promise<Response> }) {
+  const fetchMock = vi.fn((url: string) => {
+    if (url.startsWith('/dossier/latest')) {
+      return latest()
+    }
+    return jsonResponse({ state: 'idle' })
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+describe('CoinDossier panel states (#170)', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('shows the shared loading state while the latest dossiers are pending', () => {
+    mockFetch({ latest: () => new Promise<Response>(() => {}) })
+
+    render(<CoinDossier exchange="bitfinex" />)
+
+    expect(screen.getByText('Loading...')).toBeTruthy()
+    expect(screen.queryByText('No Dossiers Yet')).toBeNull()
+  })
+
+  it('shows the fetch error instead of the empty state when the latest fetch fails', async () => {
+    mockFetch({ latest: () => jsonResponse({}, false, 500) })
+
+    render(<CoinDossier exchange="bitfinex" />)
+
+    expect(await screen.findByText('Failed to fetch: 500')).toBeTruthy()
+    expect(screen.queryByText('No Dossiers Yet')).toBeNull()
+  })
+
+  it('shows the empty state with its queue action when there are no dossiers', async () => {
+    mockFetch({ latest: () => jsonResponse({ entries: [] }) })
+
+    render(<CoinDossier exchange="bitfinex" />)
+
+    expect(await screen.findByText('No Dossiers Yet')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /Queue All Dossiers/ })).toBeTruthy()
+  })
+
+  it('renders the dossier list after a successful fetch', async () => {
+    mockFetch({ latest: () => jsonResponse({ entries: [entry] }) })
+
+    render(<CoinDossier exchange="bitfinex" />)
+
+    expect(await screen.findByText('BTCUSD')).toBeTruthy()
+    expect(screen.getByText('Dossiers (1)')).toBeTruthy()
+    expect(screen.queryByText('No Dossiers Yet')).toBeNull()
+  })
+})
