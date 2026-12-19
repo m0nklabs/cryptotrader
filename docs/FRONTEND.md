@@ -103,7 +103,9 @@ theme. Keep it that way: no literal colours in fallback UI.
   evaluation result, loading and error states through `StatefulPanel`; the form stays
   outside and its submit button reads `Retry` after a failed evaluation.
   `CoinDossier.tsx` renders its loading, error, empty and list states through
-  `StatefulPanel`, with the empty state's queue button kept via `renderEmpty`. In each, loading,
+  `StatefulPanel`, with the empty state's queue button kept via `renderEmpty`; an error
+  before any dossiers replaces the empty state, while an error after the list loaded
+  keeps the list usable via the sidebar banner. In each, loading,
   empty, filtered-empty, backend-unavailable and error have one implementation, and
   a failed fetch no longer reads as an empty history, a flat book, an empty
   watchlist, an empty alert list, no spreads, a missing opportunity signal or

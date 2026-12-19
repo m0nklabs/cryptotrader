@@ -3,11 +3,12 @@
 ## 2026-12-19
 ### CoinDossier states go through StatefulPanel (#170)
 - `frontend/src/components/CoinDossier.tsx` renders its loading, error, empty and list
-  states through `StatefulPanel`; a failed fetch now shows the error instead of the
-  `No Dossiers Yet` empty state, and the empty state keeps its Queue All Dossiers
-  button through `renderEmpty`.
+  states through `StatefulPanel`; a failed fetch before any entries now shows the error
+  instead of the `No Dossiers Yet` empty state, the empty state keeps its Queue All
+  Dossiers button through `renderEmpty`, and an error after the list loaded keeps the
+  list usable via the sidebar banner.
 - New test `frontend/src/__tests__/CoinDossier.test.tsx` covers the loading, error,
-  empty and list states.
+  empty, list and loaded-list-with-error states.
 
 ## 2026-12-18
 ### AiEvaluationPanel states go through StatefulPanel (#170)

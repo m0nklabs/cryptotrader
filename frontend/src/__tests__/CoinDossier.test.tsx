@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import CoinDossier from '../components/CoinDossier'
 
 const entry = {
@@ -87,5 +87,24 @@ describe('CoinDossier panel states (#170)', () => {
     expect(await screen.findByText('BTCUSD')).toBeTruthy()
     expect(screen.getByText('Dossiers (1)')).toBeTruthy()
     expect(screen.queryByText('No Dossiers Yet')).toBeNull()
+  })
+
+  it('keeps the loaded list with a banner when a queue action fails', async () => {
+    const fetchMock = mockFetch({ latest: () => jsonResponse({ entries: [entry] }) })
+    const base = fetchMock.getMockImplementation()!
+    fetchMock.mockImplementation((url: string) => {
+      if (url.startsWith('/dossier/generate-all')) {
+        return jsonResponse({}, false, 500)
+      }
+      return base(url)
+    })
+
+    render(<CoinDossier exchange="bitfinex" />)
+    expect(await screen.findByText('BTCUSD')).toBeTruthy()
+
+    fireEvent.click(screen.getByTitle('Queue dossier generation for all coins (staggered)'))
+
+    expect(await screen.findByText('Queue failed: 500')).toBeTruthy()
+    expect(screen.getByText('BTCUSD')).toBeTruthy()
   })
 })

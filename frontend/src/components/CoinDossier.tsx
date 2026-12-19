@@ -557,7 +557,9 @@ export default function CoinDossier({ exchange }: CoinDossierProps) {
   return (
     <StatefulPanel
       isLoading={loading}
-      error={error}
+      // With loaded dossiers an error keeps the list usable via the sidebar
+      // banner; only an error before any entries replaces the empty state.
+      error={sortedEntries.length === 0 ? error : null}
       data={sortedEntries}
       renderEmpty={() => <EmptyState onGenerate={handleGenerateAll} generating={generating} />}
     >
@@ -599,6 +601,12 @@ export default function CoinDossier({ exchange }: CoinDossierProps) {
         {/* Queue progress bar */}
         {queueStatus && queueStatus.state !== 'idle' && (
           <QueueProgress status={queueStatus} />
+        )}
+
+        {error && (
+          <div className="rounded-lg bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-400">
+            {error}
+          </div>
         )}
 
         {sortedEntries.map((entry) => (
