@@ -62,6 +62,23 @@ describe('RateLimitPanel (#513)', () => {
     ).toBeTruthy()
   })
 
+  it('shows the empty message when no payload has arrived without an error', () => {
+    mocks.useRateLimit.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    })
+
+    render(<RateLimitPanel />)
+
+    expect(
+      screen.getByText(
+        'No rate limit data available. Rate limits are tracked automatically when making API requests.',
+      ),
+    ).toBeTruthy()
+  })
+
   it('shows the shared loading state while rate limits are pending', () => {
     const refetch = vi.fn()
     mocks.useRateLimit.mockReturnValue({

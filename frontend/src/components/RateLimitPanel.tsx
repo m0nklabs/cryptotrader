@@ -27,7 +27,10 @@ export function RateLimitPanel() {
       <StatefulPanel
         isLoading={isLoading}
         error={errorMessage}
-        data={data ? limits : null}
+        // React Query tracks loading and error explicitly, so the panel always
+        // gets an array here: an empty limits list renders the empty state, not
+        // StatefulPanel's null-data "backend unavailable" branch.
+        data={limits}
         emptyMessage="No rate limit data available. Rate limits are tracked automatically when making API requests."
       >
         <div className="space-y-2">
