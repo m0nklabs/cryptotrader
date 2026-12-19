@@ -8,7 +8,6 @@
 - New test `frontend/src/__tests__/AiEvaluationPanel.test.tsx` covers the idle, pending,
   error and decision states.
 
-## 2026-12-18
 ### HTTP evaluation routes accept positions and a proposed trade (#520)
 - `EvaluationRequest` gained optional `positions` and `proposedTrade` fields;
   `POST /api/ai/evaluate` and `/api/ai/evaluate/single` forward them to the strategist's
@@ -20,7 +19,6 @@
   only when supplied. `docs/AI_EVALUATIONS.md` documents the fields; tests cover the
   route pass-through and the router context.
 
-## 2026-12-18
 ### AiConfigPanel states go through StatefulPanel (#170)
 - `frontend/src/components/AiConfigPanel.tsx` renders its Providers, Agent Roles and
   Prompts sections through `StatefulPanel`; a failed fetch now shows the error instead
@@ -29,7 +27,6 @@
 - New test `frontend/src/__tests__/AiConfigPanel.test.tsx` covers loaded, empty and
   error states and the selected-role prompts.
 
-## 2026-12-18
 ### SystemPanel, RateLimitPanel and ViewWrapper wired into the dashboard (#513)
 - The System Status view now renders `SystemPanel` (health) and `RateLimitPanel`
   (exchange rate limits) instead of an inline key/value summary; `useRateLimit`
@@ -40,6 +37,7 @@
   error and empty states share one implementation.
 - New tests: `SystemPanel.test.tsx`, `RateLimitPanel.test.tsx` and
   `ViewWrapper.test.tsx` (11 tests).
+
 ### Migration runner explains ownership failures; live procedure documented (#518)
 - `scripts/apply_migrations.py` prints an actionable hint when a migration fails on table
   or sequence ownership (the live `cryptotrader` role is not the owner of the existing
@@ -51,6 +49,7 @@
   `pg_restore --list` validation, runs each file with `--single-transaction`, and
   distinguishes the live `pg-shared:5432` database from the compose
   `cryptotrader-postgres:50432` references elsewhere in the document.
+
 ### OpportunityScore states go through StatefulPanel (#170)
 - `frontend/src/components/OpportunityScore.tsx` now renders its signal through
   `StatefulPanel` instead of its own loading, error and empty blocks; a missing
@@ -58,6 +57,7 @@
   shared error state.
 - New test `frontend/src/__tests__/OpportunityScore.test.tsx` covers the rendered
   signal, the empty state and the fetch error.
+
 ### AI portfolio context uses the keys the strategist reads (#517)
 - `api/routes/ai.py:_load_portfolio_context` now returns `total_equity` and
   `available_balance` (mapped from the snapshot's `cash_balance`) plus
