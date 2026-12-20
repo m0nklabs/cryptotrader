@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, act } from '@testing-library/react'
+import { render, screen, fireEvent, act, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from '../App'
 
@@ -135,6 +135,16 @@ function deferred<T>() {
     resolve = resolvePromise
   })
   return { promise, resolve }
+}
+
+
+function panelFor(title: string): HTMLElement {
+  const panelTitle = screen
+    .getAllByText(title)
+    .find((el) => el.closest('details') !== null)
+  const details = panelTitle?.closest('details')
+  if (!details) throw new Error(`No Panel found for title "${title}"`)
+  return details
 }
 
 function renderApp() {
@@ -311,19 +321,25 @@ describe('App view states through StatefulPanel (#170)', () => {
     mockApi({ '/api/wallet/balances': () => wallet.promise })
     renderApp()
 
-    expect((await screen.findAllByText('Loading...')).length).toBeGreaterThan(0)
+    const card = panelFor('Wallet')
+    expect(await within(card).findByText('Loading...')).toBeTruthy()
+    expect(within(card).queryByText('No balances available')).toBeNull()
+    expect(within(card).queryByText('1234.50')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: /Wallet/ }))
 
     expect(await screen.findByText('Wallet Balances')).toBeTruthy()
-    expect(screen.getByText('Loading...')).toBeTruthy()
+    const view = panelFor('Wallet Balances')
+    expect(within(view).getByText('Loading...')).toBeTruthy()
+    expect(within(view).queryByText('No balances')).toBeNull()
 
     await act(async () => {
       wallet.resolve(jsonResponse({ balances: [walletBalance], source: 'bitfinex' }))
     })
 
-    expect(await screen.findByText('1234.50')).toBeTruthy()
-    expect(screen.queryByText('Loading...')).toBeNull()
+    expect(await within(view).findByText('1234.50')).toBeTruthy()
+    expect(within(view).queryByText('Loading...')).toBeNull()
+    expect(within(view).queryByText('No balances')).toBeNull()
   })
 
   it('shows the shared loading state while the chart request is pending', async () => {
@@ -331,13 +347,15 @@ describe('App view states through StatefulPanel (#170)', () => {
     mockApi({ '/api/candles?': () => candles.promise })
     renderApp()
 
-    expect((await screen.findAllByText('Loading...')).length).toBeGreaterThan(0)
+    const chart = panelFor('Chart')
+    expect(await within(chart).findByText('Loading...')).toBeTruthy()
+    expect(within(chart).queryByText('No candle data.')).toBeNull()
 
     await act(async () => {
       candles.resolve(jsonResponse({ candles: [] }))
     })
 
-    expect(await screen.findByText('No candle data.')).toBeTruthy()
-    expect(screen.queryByText('Loading...')).toBeNull()
+    expect(await within(chart).findByText('No candle data.')).toBeTruthy()
+    expect(within(chart).queryByText('Loading...')).toBeNull()
   })
 })
