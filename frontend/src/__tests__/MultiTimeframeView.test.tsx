@@ -1,54 +1,130 @@
-/**
- * Multi-Timeframe View Tests
- * ==========================
- *
- * NOTE: These tests are skipped because lightweight-charts doesn't work well
- * in jsdom environment (causes uncaught async exceptions during cleanup).
- * The component is tested manually in the browser instead.
- */
-
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, act, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import MultiTimeframeView from '../components/MultiTimeframeView'
+import { useMultiChartStore } from '../stores/multiChartStore'
 import type { OHLCV } from '../utils/indicators'
+
+// lightweight-charts does not run in jsdom, so the chart leaves are stubbed.
+vi.mock('../components/SyncedChart', () => ({
+  default: ({ symbol, timeframe }: { symbol: string; timeframe: string }) => (
+    <div>{`${symbol} ${timeframe}`}</div>
+  ),
+}))
 
 const mockCandles: OHLCV[] = [
   { time: 1000, open: 100, high: 110, low: 90, close: 105, volume: 1000 },
-  { time: 2000, open: 105, high: 115, low: 95, close: 110, volume: 1100 },
 ]
 
-describe.skip('MultiTimeframeView', () => {
-  const mockFetchCandles = vi.fn(async () => mockCandles)
-
-  it('renders loading state initially', () => {
-    render(<MultiTimeframeView symbol="BTCUSD" fetchCandles={mockFetchCandles} />)
-    // The component initializes with a preset, so it should show the preset selector
-    expect(screen.getByText(/Timeframe Preset/i)).toBeInTheDocument()
+describe('MultiTimeframeView (#170)', () => {
+  beforeEach(() => {
+    useMultiChartStore.setState({ charts: [], preset: 'swing', crosshairTime: null })
   })
 
-  it('renders preset selector buttons', async () => {
-    render(<MultiTimeframeView symbol="BTCUSD" fetchCandles={mockFetchCandles} />)
+  it('renders the preset selector and the swing charts', async () => {
+    const fetchCandles = vi.fn(async () => mockCandles)
 
-    await waitFor(() => {
-      expect(screen.getByText('Scalper')).toBeInTheDocument()
-      expect(screen.getByText('Swing')).toBeInTheDocument()
-      expect(screen.getByText('Position')).toBeInTheDocument()
+    render(<MultiTimeframeView symbol="BTCUSD" fetchCandles={fetchCandles} />)
+
+    expect(screen.getByText('Timeframe Preset:')).toBeTruthy()
+    expect(screen.getByText('Scalper')).toBeTruthy()
+    expect(screen.getByText('Swing')).toBeTruthy()
+    expect(screen.getByText('Position')).toBeTruthy()
+    expect(await screen.findByText('BTCUSD 1h')).toBeTruthy()
+    expect(screen.getByText('BTCUSD 4h')).toBeTruthy()
+    expect(screen.getByText('BTCUSD 1d')).toBeTruthy()
+    expect(fetchCandles).toHaveBeenCalledWith('BTCUSD', '1h')
+  })
+
+  it('shows the shared loading state while candles are pending', async () => {
+    const fetchCandles = vi.fn(() => new Promise<OHLCV[]>(() => {}))
+
+    render(<MultiTimeframeView symbol="BTCUSD" fetchCandles={fetchCandles} />)
+
+    expect(await screen.findByText('Loading...')).toBeTruthy()
+  })
+
+  it('shows the error state when every chart fails to load', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const fetchCandles = vi.fn(async () => {
+      throw new Error('backend down')
     })
+
+    render(<MultiTimeframeView symbol="BTCUSD" fetchCandles={fetchCandles} />)
+
+    expect(await screen.findByText('Failed to load candles (backend down)')).toBeTruthy()
+    consoleError.mockRestore()
   })
 
-  it('changes preset when button clicked', async () => {
+  it('keeps the remaining charts when one fails and shows the empty state when none are visible', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const fetchCandles = vi.fn(async (_symbol: string, timeframe: string) => {
+      if (timeframe === '1h') throw new Error('1h down')
+      return mockCandles
+    })
+
+    render(<MultiTimeframeView symbol="BTCUSD" fetchCandles={fetchCandles} />)
+
+    expect(await screen.findByText('BTCUSD 4h')).toBeTruthy()
+    expect(screen.getByText('BTCUSD 1d')).toBeTruthy()
+    expect(screen.getByText('Failed to load BTCUSD 1h: 1h down')).toBeTruthy()
+    expect(screen.queryByText('BTCUSD 1h')).toBeNull()
+    expect(screen.queryByText(/Failed to load candles/)).toBeNull()
+
+    act(() => {
+      useMultiChartStore.setState({
+        charts: useMultiChartStore.getState().charts.map((chart) => ({ ...chart, visible: false })),
+      })
+    })
+
+    expect(await screen.findByText('No charts configured')).toBeTruthy()
+    consoleError.mockRestore()
+  })
+
+  it('changes the preset when another button is clicked', async () => {
+    const fetchCandles = vi.fn(async () => mockCandles)
     const user = userEvent.setup()
-    render(<MultiTimeframeView symbol="BTCUSD" fetchCandles={mockFetchCandles} />)
 
-    await waitFor(() => {
-      expect(screen.getByText('Scalper')).toBeInTheDocument()
+    render(<MultiTimeframeView symbol="BTCUSD" fetchCandles={fetchCandles} />)
+    await screen.findByText('BTCUSD 1h')
+
+    await user.click(screen.getByText('Scalper'))
+
+    expect(await screen.findByText('BTCUSD 1m')).toBeTruthy()
+    expect(screen.getByText('BTCUSD 5m')).toBeTruthy()
+    expect(screen.getByText('BTCUSD 15m')).toBeTruthy()
+    expect(fetchCandles).toHaveBeenCalledWith('BTCUSD', '1m')
+    expect(fetchCandles).toHaveBeenCalledWith('BTCUSD', '5m')
+    expect(fetchCandles).toHaveBeenCalledWith('BTCUSD', '15m')
+  })
+
+  it('ignores a stale fetch that settles after the preset changed', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let rejectSwing1h: (reason?: unknown) => void = () => {}
+    const fetchCandles = vi.fn((_symbol: string, timeframe: string) => {
+      if (timeframe === '1h') {
+        return new Promise<OHLCV[]>((_, reject) => {
+          rejectSwing1h = reject
+        })
+      }
+      return Promise.resolve(mockCandles)
+    })
+    const user = userEvent.setup()
+
+    render(<MultiTimeframeView symbol="BTCUSD" fetchCandles={fetchCandles} />)
+    await waitFor(() => expect(fetchCandles).toHaveBeenCalledWith('BTCUSD', '1h'))
+
+    await user.click(screen.getByText('Scalper'))
+    expect(await screen.findByText('BTCUSD 1m')).toBeTruthy()
+
+    await act(async () => {
+      rejectSwing1h(new Error('swing failed'))
     })
 
-    const scalperButton = screen.getByText('Scalper')
-    await user.click(scalperButton)
-
-    // Verify the button gets active styling (implementation detail)
-    expect(scalperButton).toHaveClass('bg-blue-600')
+    expect(screen.queryByText(/Failed to load candles/)).toBeNull()
+    expect(screen.getByText('BTCUSD 1m')).toBeTruthy()
+    expect(screen.getByText('BTCUSD 5m')).toBeTruthy()
+    expect(screen.getByText('BTCUSD 15m')).toBeTruthy()
+    consoleError.mockRestore()
   })
 })
