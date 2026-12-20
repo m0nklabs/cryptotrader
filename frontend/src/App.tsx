@@ -11,6 +11,7 @@ import { VIEW_IDS, type ViewId } from './nav'
 import ErrorBoundary from './components/ErrorBoundary'
 import { ViewErrorFallback } from './components/ViewErrorFallback'
 import { ViewWrapper } from './components/ViewWrapper'
+import StatefulPanel from './components/StatefulPanel'
 import { SystemPanel } from './components/SystemPanel'
 import { RateLimitPanel } from './components/RateLimitPanel'
 import ShortcutHelp from './components/ShortcutHelp'
@@ -1366,53 +1367,52 @@ export default function App() {
                     : 'Bitfinex balances'
                 }
               >
-                {walletsLoading && wallets.length === 0 ? (
-                  <div className="text-xs text-gray-600 dark:text-gray-400">Loading balances...</div>
-                ) : walletsError ? (
-                  <div className="text-xs text-gray-600 dark:text-gray-400">{walletsError}</div>
-                ) : wallets.length > 0 ? (
-                  <>
-                    {['exchange', 'margin', 'funding'].map((walletType) => {
-                      const typeWallets = wallets.filter((w) => w.type === walletType)
-                      if (typeWallets.length === 0) return null
+                <StatefulPanel
+                  isLoading={walletsLoading && wallets.length === 0}
+                  error={walletsError}
+                  data={wallets}
+                  renderEmpty={() => (
+                    <div className="text-xs text-gray-600 dark:text-gray-400">No balances available</div>
+                  )}
+                >
+                  {['exchange', 'margin', 'funding'].map((walletType) => {
+                    const typeWallets = wallets.filter((w) => w.type === walletType)
+                    if (typeWallets.length === 0) return null
 
-                      return (
-                        <div key={walletType} className="mb-2">
-                          <div className="mb-1 text-xs font-semibold uppercase text-gray-500 dark:text-gray-400">
-                            {walletType}
-                          </div>
-                          <div className="space-y-1">
-                            {typeWallets.map((w, idx) => {
-                              // Only show non-zero balances
-                              if (w.balance === 0) return null
-
-                              return (
-                                <div
-                                  key={`${walletType}-${w.currency}-${idx}`}
-                                  className="flex items-center justify-between text-xs"
-                                >
-                                  <span className="text-gray-600 dark:text-gray-400">{w.currency}</span>
-                                  <div className="flex flex-col items-end">
-                                    <span className="text-gray-900 dark:text-gray-100">
-                                      {formatCurrency(w.balance, w.currency)}
-                                    </span>
-                                    {w.available !== w.balance && (
-                                      <span className="text-[10px] text-gray-500 dark:text-gray-500">
-                                        avail: {formatCurrency(w.available, w.currency)}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              )
-                            })}
-                          </div>
+                    return (
+                      <div key={walletType} className="mb-2">
+                        <div className="mb-1 text-xs font-semibold uppercase text-gray-500 dark:text-gray-400">
+                          {walletType}
                         </div>
-                      )
-                    })}
-                  </>
-                ) : (
-                  <div className="text-xs text-gray-600 dark:text-gray-400">No balances available</div>
-                )}
+                        <div className="space-y-1">
+                          {typeWallets.map((w, idx) => {
+                            // Only show non-zero balances
+                            if (w.balance === 0) return null
+
+                            return (
+                              <div
+                                key={`${walletType}-${w.currency}-${idx}`}
+                                className="flex items-center justify-between text-xs"
+                              >
+                                <span className="text-gray-600 dark:text-gray-400">{w.currency}</span>
+                                <div className="flex flex-col items-end">
+                                  <span className="text-gray-900 dark:text-gray-100">
+                                    {formatCurrency(w.balance, w.currency)}
+                                  </span>
+                                  {w.available !== w.balance && (
+                                    <span className="text-[10px] text-gray-500 dark:text-gray-500">
+                                      avail: {formatCurrency(w.available, w.currency)}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </StatefulPanel>
               </Panel>
             </div>
 
@@ -1442,15 +1442,16 @@ export default function App() {
                   </div>
 
                   <div onWheel={onChartWheel}>
-                    {chartLoading ? (
-                      <div className="rounded border border-gray-200 bg-white p-2 text-xs text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400">
-                        Loading candles…
-                      </div>
-                    ) : chartError ? (
-                      <div className="rounded border border-gray-200 bg-white p-2 text-xs text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400">
-                        {chartError}
-                      </div>
-                    ) : chartCandles.length > 0 ? (
+                    <StatefulPanel
+                      isLoading={chartLoading}
+                      error={chartError}
+                      data={chartCandles}
+                      renderEmpty={() => (
+                        <div className="rounded border border-gray-200 bg-white p-2 text-xs text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400">
+                          No candle data.
+                        </div>
+                      )}
+                    >
                       <CandlestickChart
                         candles={chartCandles.map((c) => ({
                           time: Math.floor(c.t / 1000),
@@ -1464,11 +1465,7 @@ export default function App() {
                         timeframe={chartTimeframe}
                         height={320}
                       />
-                    ) : (
-                      <div className="rounded border border-gray-200 bg-white p-2 text-xs text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-400">
-                        No candle data.
-                      </div>
-                    )}
+                    </StatefulPanel>
                   </div>
                 </div>
               </Panel>
@@ -1708,11 +1705,11 @@ export default function App() {
                   <option value="binance">Binance</option>
                 </select>
               </div>
-              {marketWatchError ? (
-                <div className="text-xs text-red-500">{marketWatchError}</div>
-              ) : marketWatch.length === 0 ? (
-                <div className="text-xs text-gray-500">Loading market data...</div>
-              ) : (
+              <StatefulPanel
+                error={marketWatchError}
+                data={marketWatch}
+                renderEmpty={() => <div className="text-xs text-gray-500">Loading market data...</div>}
+              >
                 <div className="overflow-x-auto">
                   <table className="w-full text-xs">
                     <thead>
@@ -1752,7 +1749,7 @@ export default function App() {
                     </tbody>
                   </table>
                 </div>
-              )}
+              </StatefulPanel>
             </Panel>
           )}
 
@@ -1777,13 +1774,12 @@ export default function App() {
           {/* Wallet view */}
           {activeView === VIEW_IDS.WALLET && (
             <Panel title="Wallet Balances" subtitle="Bitfinex">
-              {walletsLoading ? (
-                <div className="text-xs text-gray-500">Loading...</div>
-              ) : walletsError ? (
-                <div className="text-xs text-red-500">{walletsError}</div>
-              ) : wallets.length === 0 ? (
-                <div className="text-xs text-gray-500">No balances</div>
-              ) : (
+              <StatefulPanel
+                isLoading={walletsLoading}
+                error={walletsError}
+                data={wallets}
+                renderEmpty={() => <div className="text-xs text-gray-500">No balances</div>}
+              >
                 <div className="space-y-3">
                   {['exchange', 'margin', 'funding'].map((type) => {
                     const typeWallets = wallets.filter((w) => w.type === type && w.balance !== 0)
@@ -1798,7 +1794,7 @@ export default function App() {
                     )
                   })}
                 </div>
-              )}
+              </StatefulPanel>
             </Panel>
           )}
 
@@ -1839,15 +1835,17 @@ export default function App() {
           {/* Opportunities view - shows trading signals */}
           {activeView === VIEW_IDS.OPPORTUNITIES && (
             <Panel title="Trading Opportunities" subtitle={`${signals.length} signals on ${chartTimeframe}`}>
-              {signalsError ? (
-                <div className="text-xs text-red-500">{signalsError}</div>
-              ) : signals.length === 0 ? (
-                <div className="py-8 text-center text-gray-500">
-                  <div className="text-4xl mb-2">📊</div>
-                  <div>No opportunities detected</div>
-                  <div className="text-xs mt-1">Try a different timeframe</div>
-                </div>
-              ) : (
+              <StatefulPanel
+                error={signalsError}
+                data={signals}
+                renderEmpty={() => (
+                  <div className="py-8 text-center text-gray-500">
+                    <div className="text-4xl mb-2">📊</div>
+                    <div>No opportunities detected</div>
+                    <div className="text-xs mt-1">Try a different timeframe</div>
+                  </div>
+                )}
+              >
                 <div className="space-y-3">
                   {signals.map((sig, idx) => {
                     const sideColor =
@@ -1986,7 +1984,7 @@ export default function App() {
                     )
                   })}
                 </div>
-              )}
+              </StatefulPanel>
             </Panel>
           )}
 
