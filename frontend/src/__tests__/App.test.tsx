@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from '../App'
 
@@ -106,7 +106,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   } as Response
 }
 
-function mockApi(overrides: Record<string, () => Response> = {}) {
+function mockApi(overrides: Record<string, () => Response | Promise<Response>> = {}) {
   const fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input.toString()
     for (const [prefix, factory] of Object.entries(overrides)) {
@@ -126,6 +126,15 @@ function mockApi(overrides: Record<string, () => Response> = {}) {
   })
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
+}
+
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((resolvePromise) => {
+    resolve = resolvePromise
+  })
+  return { promise, resolve }
 }
 
 function renderApp() {
@@ -295,5 +304,40 @@ describe('App view states through StatefulPanel (#170)', () => {
     renderApp()
 
     expect(await screen.findByText(/candles from DB/)).toBeTruthy()
+  })
+
+  it('shows the shared loading state while the wallet request is pending', async () => {
+    const wallet = deferred<Response>()
+    mockApi({ '/api/wallet/balances': () => wallet.promise })
+    renderApp()
+
+    expect((await screen.findAllByText('Loading...')).length).toBeGreaterThan(0)
+
+    fireEvent.click(screen.getByRole('button', { name: /Wallet/ }))
+
+    expect(await screen.findByText('Wallet Balances')).toBeTruthy()
+    expect(screen.getByText('Loading...')).toBeTruthy()
+
+    await act(async () => {
+      wallet.resolve(jsonResponse({ balances: [walletBalance], source: 'bitfinex' }))
+    })
+
+    expect(await screen.findByText('1234.50')).toBeTruthy()
+    expect(screen.queryByText('Loading...')).toBeNull()
+  })
+
+  it('shows the shared loading state while the chart request is pending', async () => {
+    const candles = deferred<Response>()
+    mockApi({ '/api/candles?': () => candles.promise })
+    renderApp()
+
+    expect((await screen.findAllByText('Loading...')).length).toBeGreaterThan(0)
+
+    await act(async () => {
+      candles.resolve(jsonResponse({ candles: [] }))
+    })
+
+    expect(await screen.findByText('No candle data.')).toBeTruthy()
+    expect(screen.queryByText('Loading...')).toBeNull()
   })
 })
