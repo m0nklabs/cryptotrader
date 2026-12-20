@@ -87,7 +87,7 @@ theme. Keep it that way: no literal colours in fallback UI.
   that used to work.
 - These boundaries catch render and lifecycle errors. Async failures (a rejected
   fetch, an unreachable backend) are handled per view; aligning those onto
-  `StatefulPanel`/`ViewWrapper` is item 2 of issue #170. Twelve panels are migrated:
+  `StatefulPanel`/`ViewWrapper` is item 2 of issue #170. Fourteen panels are migrated:
   `TradeHistory.tsx` renders both of its tables through `StatefulPanel`,
   `PortfolioDashboard.tsx` renders its open-positions table the same way,
   `Watchlist.tsx` renders its sidebar list, detail pane and items table through it,
@@ -110,21 +110,26 @@ theme. Keep it that way: no literal colours in fallback UI.
   `StatefulPanel` inside the card, with the refresh button available in every state
   and the real error message shown. `SystemPanel.tsx` renders its loading, error and
   empty states through `StatefulPanel` inside the card, with the header and status
-  icon kept outside and the real error message shown. In each, loading,
+  icon kept outside and the real error message shown. `CorrelationMatrix.tsx` renders
+  its loading, error and empty states through `StatefulPanel`, with the lookback
+  controls kept inside the loaded view. `MultiTimeframeView.tsx` renders its loading,
+  error and empty states through `StatefulPanel` below the preset selector; loading now
+  shows while candles are fetched, an all-charts failure surfaces an error and a
+  partial failure keeps the remaining charts. In each, loading,
   empty, filtered-empty, backend-unavailable and error have one implementation, and
   a failed fetch no longer reads as an empty history, a flat book, an empty
   watchlist, an empty alert list, no spreads, a missing opportunity signal or
   no providers/roles, an idle evaluation trigger, no dossiers when the fetch failed or
-  no rate limits or health data on a failed fetch. `App.tsx`'s own view states — the
+  no rate limits, health data, correlation data or multi-timeframe charts when the
+  fetch failed. `App.tsx`'s own view states — the
   dashboard Wallet card, the dashboard Chart panel and the Market Watch, Wallet and
   Opportunities views — also render through `StatefulPanel`. Keep
   panel controls outside the panel when
   hiding them would strand the operator (the Opportunity Explorer filter buttons and
   the Alerts filter inputs are the examples). The remaining ad-hoc copies are action
   states (form submit errors and buttons in OrderForm, BacktestRunner and
-  ForecastPanel) or live in unwired components (CorrelationMatrix,
-  MultiTimeframeView); migrate any new panel-state copy the same way, one component
-  per change.
+  ForecastPanel) and ForecastPanel's contextual status/error lines; migrate any new
+  panel-state copy the same way, one component per change.
 
 ### Wired observability components
 

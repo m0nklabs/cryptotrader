@@ -6,6 +6,7 @@
 
 import { useEffect, useState, useRef } from 'react'
 import SyncedChart from './SyncedChart'
+import StatefulPanel from './StatefulPanel'
 import { useMultiChartStore, type TimeframePreset } from '../stores/multiChartStore'
 import type { OHLCV } from '../utils/indicators'
 
@@ -43,21 +44,31 @@ export default function MultiTimeframeView({ symbol, fetchCandles }: Props) {
       setLoading(true)
       setError(null)
       const newData: Record<string, OHLCV[]> = {}
+      const visibleCharts = charts.filter((chart) => chart.visible)
+      let failedCount = 0
+      let firstError: unknown = null
 
       try {
         await Promise.all(
-          charts
-            .filter((chart) => chart.visible)
-            .map(async (chart) => {
-              try {
-                const candles = await fetchCandles(chart.symbol, chart.timeframe)
-                newData[chart.id] = candles
-              } catch (err) {
-                console.error(`Failed to fetch ${chart.symbol} ${chart.timeframe}:`, err)
-              }
-            })
+          visibleCharts.map(async (chart) => {
+            try {
+              const candles = await fetchCandles(chart.symbol, chart.timeframe)
+              newData[chart.id] = candles
+            } catch (err) {
+              failedCount += 1
+              if (firstError === null) firstError = err
+              console.error(`Failed to fetch ${chart.symbol} ${chart.timeframe}:`, err)
+            }
+          })
         )
-        setCandleData(newData)
+        if (visibleCharts.length > 0 && failedCount === visibleCharts.length) {
+          setError(
+            `Failed to load candles (${firstError instanceof Error ? firstError.message : 'unknown error'})`
+          )
+          setCandleData({})
+        } else {
+          setCandleData(newData)
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load candles')
       } finally {
@@ -108,15 +119,16 @@ export default function MultiTimeframeView({ symbol, fetchCandles }: Props) {
       </div>
 
       {/* Chart grid */}
-      {loading && charts.length === 0 ? (
-        <div className="rounded border border-gray-800 bg-gray-900 p-4 text-center text-sm text-gray-400">
-          Loading charts...
-        </div>
-      ) : error ? (
-        <div className="rounded border border-red-800 bg-red-900/20 p-4 text-center text-sm text-red-400">
-          {error}
-        </div>
-      ) : visibleCharts.length > 0 ? (
+      <StatefulPanel
+        isLoading={loading}
+        error={error}
+        data={visibleCharts}
+        renderEmpty={() => (
+          <div className="rounded border border-gray-800 bg-gray-900 p-4 text-center text-sm text-gray-400">
+            No charts configured
+          </div>
+        )}
+      >
         <div className={`grid ${gridCols} gap-3`}>
           {visibleCharts.map((chart) => (
             <SyncedChart
@@ -129,11 +141,7 @@ export default function MultiTimeframeView({ symbol, fetchCandles }: Props) {
             />
           ))}
         </div>
-      ) : (
-        <div className="rounded border border-gray-800 bg-gray-900 p-4 text-center text-sm text-gray-400">
-          No charts configured
-        </div>
-      )}
+      </StatefulPanel>
     </div>
   )
 }
