@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, act, within } from '@testing-library/react'
+import { render, screen, fireEvent, act, within, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from '../App'
 
@@ -28,8 +28,12 @@ vi.mock('../components/PerformanceCharts', () => ({
   default: () => null,
 }))
 
+const chartMock = vi.hoisted(() => ({
+  CandlestickChart: vi.fn(() => null),
+}))
+
 vi.mock('../components/CandlestickChart', () => ({
-  default: () => null,
+  default: chartMock.CandlestickChart,
 }))
 
 vi.mock('../api/systemStatus', () => ({
@@ -357,5 +361,27 @@ describe('App view states through StatefulPanel (#170)', () => {
 
     expect(await within(chart).findByText('No candle data.')).toBeTruthy()
     expect(within(chart).queryByText('Loading...')).toBeNull()
+  })
+
+  it('renders the chart child when candle data arrives', async () => {
+    chartMock.CandlestickChart.mockClear()
+    mockApi({
+      '/api/candles?': () =>
+        jsonResponse({ candles: [{ t: 1700000000000, o: 100, h: 110, l: 90, c: 105, v: 10 }] }),
+    })
+    renderApp()
+
+    const chart = panelFor('Chart')
+    await waitFor(() => {
+      expect(chartMock.CandlestickChart).toHaveBeenCalled()
+    })
+
+    expect(within(chart).queryByText('No candle data.')).toBeNull()
+    expect(within(chart).queryByText('Loading...')).toBeNull()
+    const props = chartMock.CandlestickChart.mock.calls.at(-1)?.[0] as {
+      candles?: Array<Record<string, number>>
+    }
+    expect(props.candles).toHaveLength(1)
+    expect(props.candles?.[0]).toMatchObject({ time: 1700000000, open: 100, close: 105 })
   })
 })
