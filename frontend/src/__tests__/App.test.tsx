@@ -29,7 +29,7 @@ vi.mock('../components/PerformanceCharts', () => ({
 }))
 
 const chartMock = vi.hoisted(() => ({
-  CandlestickChart: vi.fn(() => null),
+  CandlestickChart: vi.fn((_props: { candles?: Array<Record<string, number>> }) => null),
 }))
 
 vi.mock('../components/CandlestickChart', () => ({
@@ -378,10 +378,8 @@ describe('App view states through StatefulPanel (#170)', () => {
 
     expect(within(chart).queryByText('No candle data.')).toBeNull()
     expect(within(chart).queryByText('Loading...')).toBeNull()
-    const props = chartMock.CandlestickChart.mock.calls.at(-1)?.[0] as {
-      candles?: Array<Record<string, number>>
-    }
-    expect(props.candles).toHaveLength(1)
-    expect(props.candles?.[0]).toMatchObject({ time: 1700000000, open: 100, close: 105 })
+    const props = chartMock.CandlestickChart.mock.calls.at(-1)?.[0]
+    expect(props?.candles).toHaveLength(1)
+    expect(props?.candles?.[0]).toMatchObject({ time: 1700000000, open: 100, close: 105 })
   })
 })
