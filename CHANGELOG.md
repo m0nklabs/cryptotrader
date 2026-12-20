@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-20
+### SystemPanel states go through StatefulPanel (#170)
+- `frontend/src/components/SystemPanel.tsx` renders its loading, error and empty
+  states through `StatefulPanel`; the card header and status icon stay outside the
+  panel and the fetch error message is shown instead of a generic string.
+- `SystemPanel.test.tsx` covers the empty state and the real error message.
+
 ## 2026-12-19
 ### RateLimitPanel states go through StatefulPanel (#170)
 - `frontend/src/components/RateLimitPanel.tsx` renders its loading, error and empty
