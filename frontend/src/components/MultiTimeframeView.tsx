@@ -25,6 +25,7 @@ export default function MultiTimeframeView({ symbol, fetchCandles }: Props) {
   const [candleData, setCandleData] = useState<Record<string, OHLCV[]>>({})
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [failedCharts, setFailedCharts] = useState<Record<string, string>>({})
 
   // Initialize with default preset when symbol changes
   const prevSymbolRef = useRef<string | null>(null)
@@ -40,13 +41,14 @@ export default function MultiTimeframeView({ symbol, fetchCandles }: Props) {
 
   // Fetch candles for all visible charts
   useEffect(() => {
+    let cancelled = false
+
     const loadCandles = async () => {
       setLoading(true)
       setError(null)
       const newData: Record<string, OHLCV[]> = {}
+      const failures: Record<string, string> = {}
       const visibleCharts = charts.filter((chart) => chart.visible)
-      let failedCount = 0
-      let firstError: unknown = null
 
       try {
         await Promise.all(
@@ -55,29 +57,33 @@ export default function MultiTimeframeView({ symbol, fetchCandles }: Props) {
               const candles = await fetchCandles(chart.symbol, chart.timeframe)
               newData[chart.id] = candles
             } catch (err) {
-              failedCount += 1
-              if (firstError === null) firstError = err
+              failures[chart.id] = err instanceof Error ? err.message : 'unknown error'
               console.error(`Failed to fetch ${chart.symbol} ${chart.timeframe}:`, err)
             }
           })
         )
-        if (visibleCharts.length > 0 && failedCount === visibleCharts.length) {
-          setError(
-            `Failed to load candles (${firstError instanceof Error ? firstError.message : 'unknown error'})`
-          )
+        if (cancelled) return
+        setFailedCharts(failures)
+        const failedIds = Object.keys(failures)
+        if (visibleCharts.length > 0 && failedIds.length === visibleCharts.length) {
+          setError(`Failed to load candles (${failures[failedIds[0]]})`)
           setCandleData({})
         } else {
           setCandleData(newData)
         }
       } catch (err) {
+        if (cancelled) return
         setError(err instanceof Error ? err.message : 'Failed to load candles')
       } finally {
-        setLoading(false)
+        if (!cancelled) setLoading(false)
       }
     }
 
     if (charts.length > 0) {
       loadCandles()
+    }
+    return () => {
+      cancelled = true
     }
   }, [charts, symbol, fetchCandles])
 
@@ -130,16 +136,25 @@ export default function MultiTimeframeView({ symbol, fetchCandles }: Props) {
         )}
       >
         <div className={`grid ${gridCols} gap-3`}>
-          {visibleCharts.map((chart) => (
-            <SyncedChart
-              key={chart.id}
-              chartId={chart.id}
-              symbol={chart.symbol}
-              timeframe={chart.timeframe}
-              candles={candleData[chart.id] || []}
-              height={280}
-            />
-          ))}
+          {visibleCharts.map((chart) =>
+            failedCharts[chart.id] ? (
+              <div
+                key={chart.id}
+                className="rounded border border-red-800 bg-red-900/20 p-4 text-center text-sm text-red-400"
+              >
+                Failed to load {chart.symbol} {chart.timeframe}: {failedCharts[chart.id]}
+              </div>
+            ) : (
+              <SyncedChart
+                key={chart.id}
+                chartId={chart.id}
+                symbol={chart.symbol}
+                timeframe={chart.timeframe}
+                candles={candleData[chart.id] || []}
+                height={280}
+              />
+            )
+          )}
         </div>
       </StatefulPanel>
     </div>

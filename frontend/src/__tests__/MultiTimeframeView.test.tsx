@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, act } from '@testing-library/react'
+import { render, screen, act, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import MultiTimeframeView from '../components/MultiTimeframeView'
 import { useMultiChartStore } from '../stores/multiChartStore'
@@ -67,7 +67,8 @@ describe('MultiTimeframeView (#170)', () => {
 
     expect(await screen.findByText('BTCUSD 4h')).toBeTruthy()
     expect(screen.getByText('BTCUSD 1d')).toBeTruthy()
-    expect(screen.getByText('BTCUSD 1h')).toBeTruthy()
+    expect(screen.getByText('Failed to load BTCUSD 1h: 1h down')).toBeTruthy()
+    expect(screen.queryByText('BTCUSD 1h')).toBeNull()
     expect(screen.queryByText(/Failed to load candles/)).toBeNull()
 
     act(() => {
@@ -92,5 +93,38 @@ describe('MultiTimeframeView (#170)', () => {
     expect(await screen.findByText('BTCUSD 1m')).toBeTruthy()
     expect(screen.getByText('BTCUSD 5m')).toBeTruthy()
     expect(screen.getByText('BTCUSD 15m')).toBeTruthy()
+    expect(fetchCandles).toHaveBeenCalledWith('BTCUSD', '1m')
+    expect(fetchCandles).toHaveBeenCalledWith('BTCUSD', '5m')
+    expect(fetchCandles).toHaveBeenCalledWith('BTCUSD', '15m')
+  })
+
+  it('ignores a stale fetch that settles after the preset changed', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    let rejectSwing1h: (reason?: unknown) => void = () => {}
+    const fetchCandles = vi.fn((_symbol: string, timeframe: string) => {
+      if (timeframe === '1h') {
+        return new Promise<OHLCV[]>((_, reject) => {
+          rejectSwing1h = reject
+        })
+      }
+      return Promise.resolve(mockCandles)
+    })
+    const user = userEvent.setup()
+
+    render(<MultiTimeframeView symbol="BTCUSD" fetchCandles={fetchCandles} />)
+    await waitFor(() => expect(fetchCandles).toHaveBeenCalledWith('BTCUSD', '1h'))
+
+    await user.click(screen.getByText('Scalper'))
+    expect(await screen.findByText('BTCUSD 1m')).toBeTruthy()
+
+    await act(async () => {
+      rejectSwing1h(new Error('swing failed'))
+    })
+
+    expect(screen.queryByText(/Failed to load candles/)).toBeNull()
+    expect(screen.getByText('BTCUSD 1m')).toBeTruthy()
+    expect(screen.getByText('BTCUSD 5m')).toBeTruthy()
+    expect(screen.getByText('BTCUSD 15m')).toBeTruthy()
+    consoleError.mockRestore()
   })
 })

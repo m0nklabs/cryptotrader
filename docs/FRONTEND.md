@@ -114,8 +114,9 @@ theme. Keep it that way: no literal colours in fallback UI.
   its loading, error and empty states through `StatefulPanel`, with the lookback
   controls kept inside the loaded view. `MultiTimeframeView.tsx` renders its loading,
   error and empty states through `StatefulPanel` below the preset selector; loading now
-  shows while candles are fetched, an all-charts failure surfaces an error and a
-  partial failure keeps the remaining charts. In each, loading,
+  shows while candles are fetched, an all-charts failure surfaces an error, a partial
+  failure shows a per-chart error placeholder beside the remaining charts, and stale
+  responses from an earlier preset or symbol are ignored. In each, loading,
   empty, filtered-empty, backend-unavailable and error have one implementation, and
   a failed fetch no longer reads as an empty history, a flat book, an empty
   watchlist, an empty alert list, no spreads, a missing opportunity signal or

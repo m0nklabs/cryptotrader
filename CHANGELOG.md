@@ -8,11 +8,13 @@
 - `frontend/src/components/MultiTimeframeView.tsx` renders its loading, error and
   empty states through `StatefulPanel` below the preset selector; loading now shows
   while candles are fetched, an all-charts fetch failure surfaces an error with the
-  first failure's message, and a partial failure keeps the remaining charts.
+  first failure's message, a partial failure renders a per-chart error placeholder
+  beside the remaining charts, and stale responses from an earlier preset or symbol
+  no longer overwrite newer state.
 - New `CorrelationMatrix.test.tsx` covers the symbol guards, loading, error, empty
   states, matrix rendering and the lookback change. `MultiTimeframeView.test.tsx` is no
   longer skipped (SyncedChart stubbed) and covers charts, loading, the all-failed error,
-  partial failure plus the empty state and the preset switch.
+  partial failure plus the empty state, the preset switch and stale-fetch handling.
 
 ### App view states go through StatefulPanel (#170)
 - `frontend/src/App.tsx` renders the dashboard Wallet card, the dashboard Chart panel
