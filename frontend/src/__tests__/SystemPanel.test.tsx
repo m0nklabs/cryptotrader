@@ -56,6 +56,15 @@ describe('SystemPanel (#513)', () => {
     expect(screen.getByText('No health data available')).toBeTruthy()
   })
 
+  it('treats a payload without overall as empty instead of crashing', () => {
+    mocks.useHealthCheck.mockReturnValue({ data: {}, isLoading: false, error: null })
+
+    render(<SystemPanel />)
+
+    expect(screen.getByText('System Health')).toBeTruthy()
+    expect(screen.getByText('No health data available')).toBeTruthy()
+  })
+
   it('shows the error state when the health check fails', () => {
     mocks.useHealthCheck.mockReturnValue({
       data: undefined,

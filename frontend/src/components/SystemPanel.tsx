@@ -70,13 +70,13 @@ export function SystemPanel() {
     <div className="bg-gray-900 rounded-lg p-4 border border-gray-700">
       <h3 className="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2">
         System Health
-        {healthData && getStatusIcon(healthData.overall.status)}
+        {healthData?.overall && getStatusIcon(healthData.overall.status)}
       </h3>
 
       <StatefulPanel
         isLoading={isLoading}
         error={errorMessage}
-        data={healthData ? [healthData] : []}
+        data={healthData?.overall ? [healthData] : []}
         emptyMessage="No health data available"
       >
         <div className="space-y-2">
