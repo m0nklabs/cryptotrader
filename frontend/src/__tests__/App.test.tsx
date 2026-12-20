@@ -382,4 +382,19 @@ describe('App view states through StatefulPanel (#170)', () => {
     expect(props?.candles).toHaveLength(1)
     expect(props?.candles?.[0]).toMatchObject({ time: 1700000000, open: 100, close: 105 })
   })
+
+  it('loads the alerts view through the /api/alerts prefix', async () => {
+    const fetchMock = mockApi({
+      '/api/alerts': () => jsonResponse({ alerts: [], count: 0 }),
+    })
+    renderApp()
+
+    fireEvent.click(screen.getByRole('button', { name: /Alerts/ }))
+
+    expect(
+      await screen.findByText('No alerts found. Create your first alert to get started!')
+    ).toBeTruthy()
+    const urls = fetchMock.mock.calls.map(([input]) => String(input))
+    expect(urls.some((url) => url.startsWith('/api/alerts/'))).toBe(true)
+  })
 })

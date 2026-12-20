@@ -192,6 +192,10 @@ The frontend proxies:
 - `/candles/*`, `/market-watch`, `/gaps`, `/arbitrage/*`, `/dossier/*`, `/export/*`, etc. → FastAPI
 - `/ws/*` → FastAPI (WebSocket)
 
+Frontend API clients use the `const API_BASE = '/api'` convention, the alerts client
+included (`/api/alerts/...`). `/alerts` without the prefix is not in the proxy list and
+falls through to the SPA fallback, which answers 200 text/html instead of JSON.
+
 If you need to proxy to a self-signed HTTPS backend in local development, set `VITE_DISABLE_SSL_VERIFY=true` before running the dev server.
 
 ### Legacy dashboard API (optional)

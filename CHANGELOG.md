@@ -1,6 +1,15 @@
 # Changelog
 
 ## 2026-12-20
+### Alerts API client uses the /api prefix (#534)
+- `frontend/src/api/alerts.ts` now builds every URL from `const API_BASE = '/api'`
+  (`/api/alerts/...`), matching the other API clients and the Vite `/api` proxy.
+  Previously `/alerts/...` was not in the proxy list and fell through to the SPA
+  fallback as 200 text/html, so `response.json()` failed and AlertManager could not
+  load alerts in the built dashboard.
+- New `alertsApi.test.ts` asserts every URL and method; `App.test.tsx` loads the
+  Alerts view through the real hook and checks a `/api/alerts/` request.
+
 ### CorrelationMatrix and MultiTimeframeView states go through StatefulPanel (#170)
 - `frontend/src/components/CorrelationMatrix.tsx` renders its loading, error and empty
   states through `StatefulPanel`; the minimum/maximum symbol guards stay outside and
