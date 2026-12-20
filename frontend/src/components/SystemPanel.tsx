@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertCircle, CheckCircle, AlertTriangle } from 'lucide-react';
 import { useHealthCheck } from '../hooks/useHealthCheck';
+import StatefulPanel from './StatefulPanel';
 
 interface ComponentStatus {
   status: 'ok' | 'degraded' | 'error';
@@ -22,28 +23,10 @@ interface HealthData {
 export function SystemPanel() {
   const { data: health, isLoading, error } = useHealthCheck();
 
-  if (isLoading) {
-    return (
-      <div className="bg-gray-900 rounded-lg p-4 border border-gray-700">
-        <h3 className="text-sm font-semibold text-gray-300 mb-3">System Health</h3>
-        <p className="text-xs text-gray-500">Loading...</p>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="bg-gray-900 rounded-lg p-4 border border-gray-700">
-        <h3 className="text-sm font-semibold text-gray-300 mb-3">System Health</h3>
-        <div className="flex items-center gap-2">
-          <AlertCircle className="w-4 h-4 text-red-500" />
-          <span className="text-xs text-red-500">Unable to fetch health status</span>
-        </div>
-      </div>
-    );
-  }
-
-  const healthData = health as HealthData;
+  const healthData = health ? (health as HealthData) : null;
+  const errorMessage = error
+    ? `Unable to fetch health status: ${error instanceof Error ? error.message : 'unknown error'}`
+    : null;
 
   const getStatusIcon = (status: string) => {
     switch (status) {
@@ -87,58 +70,65 @@ export function SystemPanel() {
     <div className="bg-gray-900 rounded-lg p-4 border border-gray-700">
       <h3 className="text-sm font-semibold text-gray-300 mb-3 flex items-center gap-2">
         System Health
-        {getStatusIcon(healthData.overall.status)}
+        {healthData?.overall && getStatusIcon(healthData.overall.status)}
       </h3>
 
-      <div className="space-y-2">
-        {/* API Status */}
-        {healthData.api && (
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-gray-400">API</span>
-            <div className="flex items-center gap-2">
-              {healthData.api.uptime_seconds !== undefined && (
-                <span className="text-gray-500">{formatUptime(healthData.api.uptime_seconds)}</span>
-              )}
-              {getStatusIcon(healthData.api.status)}
-              <span className={getStatusColor(healthData.api.status)}>{healthData.api.status}</span>
+      <StatefulPanel
+        isLoading={isLoading}
+        error={errorMessage}
+        data={healthData?.overall ? [healthData] : []}
+        emptyMessage="No health data available"
+      >
+        <div className="space-y-2">
+          {/* API Status */}
+          {healthData?.api && (
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-gray-400">API</span>
+              <div className="flex items-center gap-2">
+                {healthData.api.uptime_seconds !== undefined && (
+                  <span className="text-gray-500">{formatUptime(healthData.api.uptime_seconds)}</span>
+                )}
+                {getStatusIcon(healthData.api.status)}
+                <span className={getStatusColor(healthData.api.status)}>{healthData.api.status}</span>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Database Status */}
-        {healthData.database && (
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-gray-400">Database</span>
-            <div className="flex items-center gap-2">
-              {healthData.database.latency_ms !== undefined && (
-                <span className="text-gray-500">{healthData.database.latency_ms.toFixed(1)}ms</span>
-              )}
-              {getStatusIcon(healthData.database.status)}
-              <span className={getStatusColor(healthData.database.status)}>{healthData.database.status}</span>
+          {/* Database Status */}
+          {healthData?.database && (
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-gray-400">Database</span>
+              <div className="flex items-center gap-2">
+                {healthData.database.latency_ms !== undefined && (
+                  <span className="text-gray-500">{healthData.database.latency_ms.toFixed(1)}ms</span>
+                )}
+                {getStatusIcon(healthData.database.status)}
+                <span className={getStatusColor(healthData.database.status)}>{healthData.database.status}</span>
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* Ingestion Status */}
-        {healthData.ingestion && (
-          <div className="flex items-center justify-between text-xs">
-            <span className="text-gray-400">Ingestion</span>
-            <div className="flex items-center gap-2">
-              {getStatusIcon(healthData.ingestion.status)}
-              <span className={getStatusColor(healthData.ingestion.status)}>{healthData.ingestion.status}</span>
+          {/* Ingestion Status */}
+          {healthData?.ingestion && (
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-gray-400">Ingestion</span>
+              <div className="flex items-center gap-2">
+                {getStatusIcon(healthData.ingestion.status)}
+                <span className={getStatusColor(healthData.ingestion.status)}>{healthData.ingestion.status}</span>
+              </div>
             </div>
-          </div>
-        )}
-      </div>
-
-      {/* Additional details */}
-      {healthData.database?.details && (
-        <div className="mt-3 pt-3 border-t border-gray-800">
-          <p className="text-xs text-gray-500">
-            Candles: {healthData.database.details.candle_count?.toLocaleString() || 'N/A'}
-          </p>
+          )}
         </div>
-      )}
+
+        {/* Additional details */}
+        {healthData?.database?.details && (
+          <div className="mt-3 pt-3 border-t border-gray-800">
+            <p className="text-xs text-gray-500">
+              Candles: {healthData.database.details.candle_count?.toLocaleString() || 'N/A'}
+            </p>
+          </div>
+        )}
+      </StatefulPanel>
     </div>
   );
 }
