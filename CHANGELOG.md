@@ -1,6 +1,13 @@
 # Changelog
 
 ## 2026-12-19
+### RateLimitPanel states go through StatefulPanel (#170)
+- `frontend/src/components/RateLimitPanel.tsx` renders its loading, error and empty
+  states through `StatefulPanel`; the refresh button stays visible in every state and
+  the fetch error message is shown instead of a generic string.
+- `RateLimitPanel.test.tsx` covers the loading state, the error message and the
+  refresh action on error.
+
 ### CoinDossier states go through StatefulPanel (#170)
 - `frontend/src/components/CoinDossier.tsx` renders its loading, error, empty and list
   states through `StatefulPanel`; a failed latest fetch with no entries now shows the
