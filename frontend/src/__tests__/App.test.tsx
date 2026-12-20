@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render } from '@testing-library/react'
+import { render, screen, fireEvent } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from '../App'
 
@@ -22,6 +22,14 @@ vi.mock('../api/candleStream', () => ({
     close: vi.fn(),
     disconnect: vi.fn(),
   }),
+}))
+
+vi.mock('../components/PerformanceCharts', () => ({
+  default: () => null,
+}))
+
+vi.mock('../components/CandlestickChart', () => ({
+  default: () => null,
 }))
 
 vi.mock('../api/systemStatus', () => ({
@@ -84,5 +92,208 @@ describe('App Component', () => {
     // Verify the component is rendered and dark mode class is applied
     expect(container.firstChild).toBeTruthy()
     expect(document.documentElement.classList.contains('dark')).toBe(true)
+  })
+})
+
+
+function jsonResponse(body: unknown, status = 200): Response {
+  const text = typeof body === 'string' ? body : JSON.stringify(body)
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => text,
+    json: async () => JSON.parse(text),
+  } as Response
+}
+
+function mockApi(overrides: Record<string, () => Response> = {}) {
+  const fetchMock = vi.fn((input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input.toString()
+    for (const [prefix, factory] of Object.entries(overrides)) {
+      if (url.includes(prefix)) return Promise.resolve(factory())
+    }
+    if (url.startsWith('/api/wallet/balances')) {
+      return Promise.resolve(jsonResponse({ balances: [], source: 'bitfinex' }))
+    }
+    if (url.startsWith('/api/signals')) return Promise.resolve(jsonResponse({ signals: [] }))
+    if (url.startsWith('/api/market-watch')) return Promise.resolve(jsonResponse({ symbols: [] }))
+    if (url.startsWith('/api/candles/available')) return Promise.resolve(jsonResponse({ pairs: [] }))
+    if (url.startsWith('/api/candles')) return Promise.resolve(jsonResponse({ candles: [] }))
+    if (url.startsWith('/api/gaps/summary')) {
+      return Promise.resolve(jsonResponse({ open_gaps: 0, repaired_24h: 0, oldest_open_gap: null }))
+    }
+    return Promise.resolve(jsonResponse({}))
+  })
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+function renderApp() {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <App />
+    </QueryClientProvider>
+  )
+}
+
+const walletBalance = {
+  type: 'exchange',
+  currency: 'USD',
+  balance: 1234.5,
+  available: 1200,
+}
+
+describe('App view states through StatefulPanel (#170)', () => {
+  beforeEach(() => {
+    vi.spyOn(window.localStorage, 'getItem').mockReturnValue('dark')
+    vi.spyOn(window.localStorage, 'setItem').mockImplementation(() => undefined)
+    vi.spyOn(window.localStorage, 'removeItem').mockImplementation(() => undefined)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('renders wallet balances in the dashboard card and the wallet view', async () => {
+    mockApi({
+      '/api/wallet/balances': () =>
+        jsonResponse({ balances: [walletBalance], source: 'bitfinex' }),
+    })
+    renderApp()
+
+    expect(await screen.findByText('1234.50')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /Wallet/ }))
+
+    expect(await screen.findByText('Wallet Balances')).toBeTruthy()
+    expect(screen.getAllByText('1234.50').length).toBeGreaterThan(0)
+    expect(screen.getByText('USD')).toBeTruthy()
+  })
+
+  it('shows the empty wallet messages in the dashboard card and the wallet view', async () => {
+    mockApi({
+      '/api/wallet/balances': () => jsonResponse({ balances: [], source: 'bitfinex' }),
+    })
+    renderApp()
+
+    expect(await screen.findByText('No balances available')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /Wallet/ }))
+
+    expect(await screen.findByText('No balances')).toBeTruthy()
+  })
+
+  it('shows the wallet error in the dashboard card and the wallet view', async () => {
+    mockApi({ '/api/wallet/balances': () => jsonResponse({}, 503) })
+    renderApp()
+
+    expect(await screen.findByText(/Unable to load wallet balances/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /Wallet/ }))
+
+    expect(await screen.findByText('Wallet Balances')).toBeTruthy()
+    expect(screen.getByText(/Unable to load wallet balances/)).toBeTruthy()
+  })
+
+  it('renders opportunity signals through the shared panel', async () => {
+    mockApi({
+      '/api/signals': () =>
+        jsonResponse({
+          signals: [
+            {
+              symbol: 'ETHUSD',
+              timeframe: '1h',
+              score: 72,
+              side: 'BUY',
+              price: 3000,
+              change_24h: 2.5,
+              rsi: 55,
+              signals: [{ side: 'BUY', reason: 'momentum' }],
+            },
+          ],
+        }),
+    })
+    renderApp()
+
+    fireEvent.click(screen.getByRole('button', { name: /Opportunities/ }))
+
+    expect(await screen.findByText('ETHUSD')).toBeTruthy()
+    expect(screen.getByText('Trading Opportunities')).toBeTruthy()
+  })
+
+  it('shows the opportunities empty state', async () => {
+    mockApi({ '/api/signals': () => jsonResponse({ signals: [] }) })
+    renderApp()
+
+    fireEvent.click(screen.getByRole('button', { name: /Opportunities/ }))
+
+    expect(await screen.findByText('No opportunities detected')).toBeTruthy()
+  })
+
+  it('shows the opportunities error state', async () => {
+    mockApi({ '/api/signals': () => jsonResponse({}, 500) })
+    renderApp()
+
+    fireEvent.click(screen.getByRole('button', { name: /Opportunities/ }))
+
+    expect(await screen.findByText(/Unable to load signals/)).toBeTruthy()
+    expect(screen.queryByText('No opportunities detected')).toBeNull()
+  })
+
+  it('renders market watch rows through the shared panel', async () => {
+    mockApi({
+      '/api/market-watch': () =>
+        jsonResponse({
+          symbols: [
+            {
+              symbol: 'ADAUSD',
+              price: 1.23,
+              change_1h: 0.1,
+              change_24h: -1.5,
+              rsi: 45,
+              ema_trend: 'bearish',
+            },
+          ],
+        }),
+    })
+    renderApp()
+
+    fireEvent.click(screen.getByRole('button', { name: /Market Watch/ }))
+
+    expect(await screen.findByText('ADAUSD')).toBeTruthy()
+  })
+
+  it('shows the market watch empty and error states', async () => {
+    mockApi({ '/api/market-watch': () => jsonResponse({ symbols: [] }) })
+    renderApp()
+
+    fireEvent.click(screen.getByRole('button', { name: /Market Watch/ }))
+
+    expect(await screen.findByText('Loading market data...')).toBeTruthy()
+  })
+
+  it('shows the market watch error state', async () => {
+    mockApi({ '/api/market-watch': () => jsonResponse({}, 500) })
+    renderApp()
+
+    fireEvent.click(screen.getByRole('button', { name: /Market Watch/ }))
+
+    expect(await screen.findByText(/Unable to load market watch/)).toBeTruthy()
+  })
+
+  it('shows the dashboard chart panel empty state', async () => {
+    mockApi({ '/api/candles?': () => jsonResponse({ candles: [] }) })
+    renderApp()
+
+    expect(await screen.findByText('No candle data.')).toBeTruthy()
+  })
+
+  it('shows the dashboard chart panel error state', async () => {
+    mockApi({ '/api/candles?': () => jsonResponse({}, 500) })
+    renderApp()
+
+    expect(await screen.findByText(/candles from DB/)).toBeTruthy()
   })
 })

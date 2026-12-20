@@ -115,11 +115,16 @@ theme. Keep it that way: no literal colours in fallback UI.
   a failed fetch no longer reads as an empty history, a flat book, an empty
   watchlist, an empty alert list, no spreads, a missing opportunity signal or
   no providers/roles, an idle evaluation trigger, no dossiers when the fetch failed or
-  no rate limits or health data on a failed fetch. Keep
+  no rate limits or health data on a failed fetch. `App.tsx`'s own view states — the
+  dashboard Wallet card, the dashboard Chart panel and the Market Watch, Wallet and
+  Opportunities views — also render through `StatefulPanel`. Keep
   panel controls outside the panel when
   hiding them would strand the operator (the Opportunity Explorer filter buttons and
-  the Alerts filter inputs are the examples). The remaining components still carry
-  their own copies; migrate them the same way, one component per change.
+  the Alerts filter inputs are the examples). The remaining ad-hoc copies are action
+  states (form submit errors and buttons in OrderForm, BacktestRunner and
+  ForecastPanel) or live in unwired components (CorrelationMatrix,
+  MultiTimeframeView); migrate any new panel-state copy the same way, one component
+  per change.
 
 ### Wired observability components
 

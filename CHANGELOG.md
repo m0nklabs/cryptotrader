@@ -1,6 +1,15 @@
 # Changelog
 
 ## 2026-12-20
+### App view states go through StatefulPanel (#170)
+- `frontend/src/App.tsx` renders the dashboard Wallet card, the dashboard Chart panel
+  and the Market Watch, Wallet and Opportunities views through `StatefulPanel`, so
+  their loading, error and empty states share one implementation; loading now uses the
+  shared panel spinner and the existing empty/error texts are kept.
+- `App.test.tsx` covers the wallet card and view (data, empty, error), opportunities
+  (data, empty, error), market watch (data, empty, error) and the dashboard chart panel
+  (empty, error).
+
 ### SystemPanel states go through StatefulPanel (#170)
 - `frontend/src/components/SystemPanel.tsx` renders its loading, error and empty
   states through `StatefulPanel`; the card header and status icon stay outside the
