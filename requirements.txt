@@ -12,7 +12,7 @@ plyer>=2.1.0
 # Optional (only needed if you configure DATABASE_URL for indicator weights/signals)
 SQLAlchemy>=2.0.51
 psycopg2-binary>=2.9.12
-asyncpg>=0.31.0  # Async PostgreSQL driver for SQLAlchemy async sessions
+asyncpg>=0.32.0  # Async PostgreSQL driver for SQLAlchemy async sessions
 greenlet>=3.5.6  # Required by SQLAlchemy's asyncio extension (create_async_engine)
 
 # FastAPI (for read-only API)
