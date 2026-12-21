@@ -1633,7 +1633,7 @@ export default function App() {
               <div className="min-h-100 flex-1 rounded border border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-900">
                 <ChartWithAlerts
                   candles={chartCandles.map((c) => ({
-                    time: c.t,
+                    time: Math.floor(c.t / 1000),
                     open: c.o,
                     high: c.h,
                     low: c.l,

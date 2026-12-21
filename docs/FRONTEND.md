@@ -70,6 +70,9 @@ chart symbol into a marker snapped forward to the first candle at or after
 (red), the other conditions an arrow up below the bar (green), labelled with the
 condition and threshold. Disabled, untriggered or other-symbol alerts have no
 marker; an alert-fetch failure only drops the markers and never hides the chart.
+Both chart surfaces map candle timestamps to seconds before passing them
+(`Math.floor(t / 1000)`), which the marker snapping relies on; the Chart view now
+does this too (#544).
 
 Note: for “deep history” backfills, `1m` can be limited depending on the exchange/symbol. In that case, ingest a higher timeframe (e.g. `1h`, `4h`, `1d`) and select it in the UI.
 

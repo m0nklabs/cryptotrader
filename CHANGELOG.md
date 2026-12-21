@@ -11,8 +11,13 @@
   alert-fetch failure only drops the markers. `CandlestickChart.tsx` accepts an
   optional `alerts` prop and renders the markers with lightweight-charts
   `createSeriesMarkers`.
-- New `alertMarkers.test.ts` (6) and `ChartWithAlerts.test.tsx` (2); full suite 137
-  passed, 0 skipped; `npm run build` rc=0.
+- The Chart view maps candle timestamps to seconds (`Math.floor(t / 1000)`) like the
+  dashboard panel (#544); it previously passed millisecond values, which put every
+  marker on the earliest visible candle.
+- New `alertMarkers.test.ts` (6), `ChartWithAlerts.test.tsx` (2) and
+  `CandlestickChart.test.tsx` (3, lightweight-charts mocked, marker effect and
+  height-recreation path); App test for the Chart view candle time mapping. Full
+  suite 141 passed, 0 skipped; `npm run build` rc=0.
 
 ## 2026-12-20
 ### Alerts API client uses the /api prefix (#534)
