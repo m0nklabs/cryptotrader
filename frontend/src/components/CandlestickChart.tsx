@@ -15,7 +15,11 @@ import {
   type CandlestickData,
   type LineData,
   type HistogramData,
+  type ISeriesMarkersPluginApi,
+  type Time,
+  type SeriesMarker,
   ColorType,
+  createSeriesMarkers,
 } from 'lightweight-charts'
 import {
   calculateRSI,
@@ -26,6 +30,8 @@ import {
   ema,
   type OHLCV,
 } from '../utils/indicators'
+import type { Alert } from '../api/alerts'
+import { buildAlertMarkers } from '../lib/alertMarkers'
 
 type IndicatorState = {
   sma20: boolean
@@ -43,6 +49,7 @@ type Props = {
   symbol: string
   timeframe: string
   height?: number
+  alerts?: Alert[]
 }
 
 const CHART_COLORS = {
@@ -74,7 +81,7 @@ const INDICATOR_COLORS = {
   stochD: '#f43f5e',
 }
 
-export default function CandlestickChart({ candles, symbol, timeframe, height = 400 }: Props) {
+export default function CandlestickChart({ candles, symbol, timeframe, height = 400, alerts }: Props) {
   const mainChartRef = useRef<HTMLDivElement>(null)
   const rsiChartRef = useRef<HTMLDivElement>(null)
   const macdChartRef = useRef<HTMLDivElement>(null)
@@ -86,6 +93,7 @@ export default function CandlestickChart({ candles, symbol, timeframe, height = 
   const stochChart = useRef<IChartApi | null>(null)
 
   const candleSeries = useRef<ISeriesApi<'Candlestick'> | null>(null)
+  const alertMarkers = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
   const sma20Series = useRef<ISeriesApi<'Line'> | null>(null)
   const sma50Series = useRef<ISeriesApi<'Line'> | null>(null)
   const ema12Series = useRef<ISeriesApi<'Line'> | null>(null)
@@ -175,6 +183,7 @@ export default function CandlestickChart({ candles, symbol, timeframe, height = 
       wickDownColor: CHART_COLORS.wickDownColor,
     })
     candleSeries.current = series
+    alertMarkers.current = createSeriesMarkers(series, [])
 
     // Moving Averages (initially hidden)
     sma20Series.current = chart.addSeries(LineSeries, {
@@ -225,9 +234,21 @@ export default function CandlestickChart({ candles, symbol, timeframe, height = 
 
     return () => {
       window.removeEventListener('resize', handleResize)
+      alertMarkers.current = null
       chart.remove()
     }
   }, [height])
+
+  // Update triggered-alert markers on the candles
+  useEffect(() => {
+    if (!alertMarkers.current) return
+    const markers: SeriesMarker<Time>[] = buildAlertMarkers(
+      alerts ?? [],
+      symbol,
+      sortedCandles.map((c) => c.time)
+    ).map((marker) => ({ ...marker, time: marker.time as Time }))
+    alertMarkers.current.setMarkers(markers)
+  }, [alerts, symbol, sortedCandles, height])
 
   // Update candle data
   useEffect(() => {

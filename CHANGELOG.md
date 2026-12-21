@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-12-21
+### Triggered alert markers on the candlestick chart (#170)
+- `frontend/src/components/ChartWithAlerts.tsx` wraps `CandlestickChart.tsx` with
+  `useAlerts({ symbol })` and is used by the dashboard Chart panel and the Chart view.
+- `frontend/src/lib/alertMarkers.ts` maps enabled, triggered alerts for the symbol to
+  chart markers (snapped forward to the first candle at or after `triggered_at`, or
+  the last candle), with arrows above/below the bar labelled by condition and
+  threshold. Disabled, untriggered or other-symbol alerts produce no marker, and an
+  alert-fetch failure only drops the markers. `CandlestickChart.tsx` accepts an
+  optional `alerts` prop and renders the markers with lightweight-charts
+  `createSeriesMarkers`.
+- New `alertMarkers.test.ts` (6) and `ChartWithAlerts.test.tsx` (2); full suite 137
+  passed, 0 skipped; `npm run build` rc=0.
+
 ## 2026-12-20
 ### Alerts API client uses the /api prefix (#534)
 - `frontend/src/api/alerts.ts` now builds every URL from `const API_BASE = '/api'`

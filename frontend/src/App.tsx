@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import type { ReactNode } from 'react'
-import CandlestickChart from './components/CandlestickChart'
+import ChartWithAlerts from './components/ChartWithAlerts'
 import SignalList from './components/SignalList'
 import LivePrice from './components/LivePrice'
 import OrderForm from './components/OrderForm'
@@ -1452,7 +1452,7 @@ export default function App() {
                         </div>
                       )}
                     >
-                      <CandlestickChart
+                      <ChartWithAlerts
                         candles={chartCandles.map((c) => ({
                           time: Math.floor(c.t / 1000),
                           open: c.o,
@@ -1631,7 +1631,7 @@ export default function App() {
                 </span>
               </div>
               <div className="min-h-100 flex-1 rounded border border-gray-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-900">
-                <CandlestickChart
+                <ChartWithAlerts
                   candles={chartCandles.map((c) => ({
                     time: c.t,
                     open: c.o,
