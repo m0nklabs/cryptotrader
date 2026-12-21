@@ -45,6 +45,7 @@ To create a custom strategy:
 from core.backtest.strategy import Signal
 from core.types import Candle
 
+
 class MyStrategy:
     def on_candle(self, candle: Candle, indicators: dict) -> Signal | None:
         """Process candle and return trading signal.

@@ -63,8 +63,16 @@ If CoinGecko API is unavailable:
 Static fallback rankings (defined in `api/main.py`):
 ```python
 FALLBACK_MARKET_CAP_RANK = {
-    "BTC": 1, "ETH": 2, "XRP": 3, "SOL": 4, "ADA": 5,
-    "DOGE": 6, "LTC": 7, "AVAX": 8, "LINK": 9, "DOT": 10,
+    "BTC": 1,
+    "ETH": 2,
+    "XRP": 3,
+    "SOL": 4,
+    "ADA": 5,
+    "DOGE": 6,
+    "LTC": 7,
+    "AVAX": 8,
+    "LINK": 9,
+    "DOT": 10,
 }
 ```
 
