@@ -42,8 +42,7 @@ async def execute_order(
     side: str,
     size: Decimal,
     dry_run: bool = True,  # ALWAYS default True
-) -> OrderResult:
-    ...
+) -> OrderResult: ...
 ```
 
 Live trading should only be enabled through explicit configuration.

@@ -21,15 +21,20 @@ When writing or modifying Python tests, follow these guidelines:
 import pytest
 from unittest.mock import AsyncMock, patch
 
+
 @pytest.mark.asyncio
 async def test_fetch_ohlcv_returns_dataframe():
     """Test that fetch_ohlcv returns a properly formatted DataFrame."""
     ...
 
-@pytest.mark.parametrize("symbol,expected", [
-    ("BTCUSD", "BTCUSDT"),
-    ("ETHUSDT", "ETHUSDT"),
-])
+
+@pytest.mark.parametrize(
+    "symbol,expected",
+    [
+        ("BTCUSD", "BTCUSDT"),
+        ("ETHUSDT", "ETHUSDT"),
+    ],
+)
 def test_normalize_symbol(symbol, expected):
     assert normalize_symbol(symbol) == expected
 ```
@@ -49,6 +54,7 @@ import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
 from core.ai.types import ProviderName, RoleName, RoleVerdict
 
+
 @pytest.fixture
 def mock_provider():
     """Mock LLM provider that returns canned responses."""
@@ -58,6 +64,7 @@ def mock_provider():
     provider.close.return_value = None
     return provider
 
+
 @pytest.fixture
 def mock_db_session():
     """Mock async database session."""
@@ -66,10 +73,12 @@ def mock_db_session():
     session.__aexit__ = AsyncMock(return_value=False)
     return session
 
+
 @pytest.mark.asyncio
 async def test_consensus_requires_veto_respected(mock_provider):
     """Test that Strategist VETO blocks trade execution."""
     ...
+
 
 @pytest.mark.asyncio
 async def test_provider_fallback_on_failure(mock_provider):
@@ -84,6 +93,7 @@ async def test_provider_fallback_on_failure(mock_provider):
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
+
 
 @pytest.fixture
 async def db_session():

@@ -59,9 +59,9 @@ request = AIRequest(
         "indicators": {
             "BTC/USD": {"volume_24h": 1000000, "rsi": 55, "bb_upper": 51000, "bb_lower": 49000, "bb_middle": 50000},
             "ETH/USD": {"volume_24h": 500000, "rsi": 60},
-            "SOL/USD": {"volume_24h": 50000, "rsi": 45}  # Will be filtered (low volume)
-        }
-    }
+            "SOL/USD": {"volume_24h": 50000, "rsi": 45},  # Will be filtered (low volume)
+        },
+    },
 )
 
 # In a real scenario, this would call the LLM provider
@@ -75,15 +75,11 @@ request = AIRequest(
 **RoleVerdict Structure:**
 ```python
 RoleVerdict(
-  role=RoleName.SCREENER,
-  action="BUY",  # Valid: BUY, SELL, NEUTRAL (SKIP/STRONG_BUY mapped to NEUTRAL)
-  confidence=0.75,  # 0.0-1.0
-  reasoning="Found 2 strong opportunities",
-  metrics={
-    "symbols_passed": 2.0,
-    "symbols_skipped": 1.0,
-    "strong_buy_count": 1.0
-  }
+    role=RoleName.SCREENER,
+    action="BUY",  # Valid: BUY, SELL, NEUTRAL (SKIP/STRONG_BUY mapped to NEUTRAL)
+    confidence=0.75,  # 0.0-1.0
+    reasoning="Found 2 strong opportunities",
+    metrics={"symbols_passed": 2.0, "symbols_skipped": 1.0, "strong_buy_count": 1.0},
 )
 ```
 
@@ -133,10 +129,7 @@ Handles multiple formats:
 #### Multi-Timeframe Context
 Optionally inject multiple timeframe analyses:
 ```python
-context["multi_timeframe"] = {
-    "4h": {"rsi": 45, "trend": "BULLISH"},
-    "1d": {"rsi": 52, "trend": "NEUTRAL"}
-}
+context["multi_timeframe"] = {"4h": {"rsi": 45, "trend": "BULLISH"}, "1d": {"rsi": 52, "trend": "NEUTRAL"}}
 ```
 
 ### Example Usage
@@ -159,9 +152,9 @@ request = AIRequest(
             "macd": {"line": 120, "signal": 115, "histogram": 5},
             "bb_upper": 51000,
             "bb_middle": 50000,
-            "bb_lower": 49000
-        }
-    }
+            "bb_lower": 49000,
+        },
+    },
 )
 ```
 
@@ -170,16 +163,11 @@ request = AIRequest(
 **RoleVerdict Structure:**
 ```python
 RoleVerdict(
-  role=RoleName.TACTICAL,
-  action="BUY",
-  confidence=0.8,  # 0.0-1.0
-  reasoning="RSI oversold + MACD crossover + support level",
-  metrics={
-    "entry": 50000.0,
-    "stop_loss": 49000.0,
-    "take_profit": 55000.0,
-    "risk_reward": 5.0
-  }
+    role=RoleName.TACTICAL,
+    action="BUY",
+    confidence=0.8,  # 0.0-1.0
+    reasoning="RSI oversold + MACD crossover + support level",
+    metrics={"entry": 50000.0, "stop_loss": 49000.0, "take_profit": 55000.0, "risk_reward": 5.0},
 )
 ```
 
@@ -238,11 +226,11 @@ request = AIRequest(
         "timeframe": "1h",
         "news": [
             {"title": "Bitcoin ETF approval", "source": "Bloomberg", "timestamp": "2024-01-15T10:00:00Z"},
-            {"title": "Major exchange listing", "source": "CoinDesk", "timestamp": "2024-01-15T09:00:00Z"}
+            {"title": "Major exchange listing", "source": "CoinDesk", "timestamp": "2024-01-15T09:00:00Z"},
         ],
         "social": {"mentions_24h": 5000, "sentiment": "positive"},
-        "onchain": {"active_addresses": 950000, "hash_rate": "350 EH/s"}
-    }
+        "onchain": {"active_addresses": 950000, "hash_rate": "350 EH/s"},
+    },
 )
 ```
 
@@ -251,16 +239,16 @@ request = AIRequest(
 **RoleVerdict Structure:**
 ```python
 RoleVerdict(
-  role=RoleName.FUNDAMENTAL,
-  action="BUY",
-  confidence=0.7,  # 0.0-1.0
-  reasoning="Positive news flow with ETF approval, low event risk",
-  metrics={
-    "sentiment_score": 0.6,  # -1.0 to 1.0
-    "event_risk": 0.1,  # 0.0-1.0
-    "social_volume": 0.8,  # 0.0-1.0
-    "key_events_count": 2.0  # Count of key events
-  }
+    role=RoleName.FUNDAMENTAL,
+    action="BUY",
+    confidence=0.7,  # 0.0-1.0
+    reasoning="Positive news flow with ETF approval, low event risk",
+    metrics={
+        "sentiment_score": 0.6,  # -1.0 to 1.0
+        "event_risk": 0.1,  # 0.0-1.0
+        "social_volume": 0.8,  # 0.0-1.0
+        "key_events_count": 2.0,  # Count of key events
+    },
 )
 ```
 
@@ -329,11 +317,7 @@ request = AIRequest(
     context={
         "symbol": "BTC/USD",
         "proposed_action": "BUY",
-        "proposed_trade": {
-            "size": 1.0,
-            "entry_price": 50000,
-            "stop_loss": 49000
-        },
+        "proposed_trade": {"size": 1.0, "entry_price": 50000, "stop_loss": 49000},
         "positions": [
             {
                 "symbol": "ETH/USD",
@@ -341,22 +325,19 @@ request = AIRequest(
                 "quantity": 5.0,
                 "avg_entry_price": 3000,
                 "unrealized_pnl": 500,
-                "notional": 15000
+                "notional": 15000,
             }
         ],
-        "portfolio": {
-            "total_equity": 100000,
-            "available_balance": 60000
-        },
+        "portfolio": {"total_equity": 100000, "available_balance": 60000},
         "risk_limits": {
             "max_positions": 10,
             "max_exposure_pct": 0.95,
             "max_risk_per_trade_pct": 0.02,
             "historical_win_rate": 0.55,
             "avg_win_pct": 0.05,
-            "avg_loss_pct": 0.02
-        }
-    }
+            "avg_loss_pct": 0.02,
+        },
+    },
 )
 ```
 
@@ -365,26 +346,26 @@ request = AIRequest(
 **RoleVerdict Structure (Approval):**
 ```python
 RoleVerdict(
-  role=RoleName.STRATEGIST,
-  action="BUY",
-  confidence=0.75,  # 0.0-1.0
-  reasoning="Risk within limits, low correlation with existing positions",
-  metrics={
-    "position_size_pct": 0.05,  # 0.0-1.0
-    "portfolio_risk_pct": 0.18,  # 0.0-1.0
-    "correlation_score": 0.2  # 0.0-1.0
-  }
+    role=RoleName.STRATEGIST,
+    action="BUY",
+    confidence=0.75,  # 0.0-1.0
+    reasoning="Risk within limits, low correlation with existing positions",
+    metrics={
+        "position_size_pct": 0.05,  # 0.0-1.0
+        "portfolio_risk_pct": 0.18,  # 0.0-1.0
+        "correlation_score": 0.2,  # 0.0-1.0
+    },
 )
 ```
 
 **RoleVerdict Structure (VETO):**
 ```python
 RoleVerdict(
-  role=RoleName.STRATEGIST,
-  action="VETO",
-  confidence=1.0,
-  reasoning="Hard risk limit breach: Max portfolio exposure: 96.0% >= 95.0%",
-  metrics={}
+    role=RoleName.STRATEGIST,
+    action="VETO",
+    confidence=1.0,
+    reasoning="Hard risk limit breach: Max portfolio exposure: 96.0% >= 95.0%",
+    metrics={},
 )
 ```
 

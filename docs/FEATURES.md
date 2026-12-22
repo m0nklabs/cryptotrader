@@ -229,10 +229,10 @@ from core.fees.model import FeeModel
 from decimal import Decimal
 
 fees = FeeModel(
-    maker_fee_bps=Decimal("10"),   # 0.10%
-    taker_fee_bps=Decimal("20"),   # 0.20%
-    spread_bps=Decimal("5"),        # 0.05%
-    slippage_bps=Decimal("5"),      # 0.05%
+    maker_fee_bps=Decimal("10"),  # 0.10%
+    taker_fee_bps=Decimal("20"),  # 0.20%
+    spread_bps=Decimal("5"),  # 0.05%
+    slippage_bps=Decimal("5"),  # 0.05%
 )
 
 # Calculate total cost for a trade
