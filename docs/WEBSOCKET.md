@@ -94,12 +94,14 @@ from core.market_data.websocket_provider import BitfinexWebSocketCandleProvider
 # Create provider
 provider = BitfinexWebSocketCandleProvider()
 
+
 # Define callback for candle updates
 def on_candle(candle):
     print(f"{candle.symbol} @ {candle.close}")
 
+
 # Subscribe to symbol/timeframe
-provider.subscribe('BTCUSD', '1m', on_candle)
+provider.subscribe("BTCUSD", "1m", on_candle)
 
 # Start streaming
 provider.start()
@@ -131,7 +133,7 @@ For applications that prefer polling over callbacks:
 
 ```python
 provider = BitfinexWebSocketCandleProvider()
-provider.subscribe('BTCUSD', '1m')  # No callback
+provider.subscribe("BTCUSD", "1m")  # No callback
 provider.start()
 
 # Poll for updates
@@ -182,7 +184,7 @@ The WebSocket client automatically reconnects on disconnection with configurable
 ```python
 ws = BitfinexWebSocket(
     reconnect=True,
-    reconnect_interval=5  # seconds
+    reconnect_interval=5,  # seconds
 )
 ```
 
@@ -196,9 +198,9 @@ Subscribe to multiple symbols/timeframes simultaneously:
 
 ```python
 provider = BitfinexWebSocketCandleProvider()
-provider.subscribe('BTCUSD', '1m', on_btc_1m)
-provider.subscribe('BTCUSD', '5m', on_btc_5m)
-provider.subscribe('ETHUSD', '1m', on_eth_1m)
+provider.subscribe("BTCUSD", "1m", on_btc_1m)
+provider.subscribe("BTCUSD", "5m", on_btc_5m)
+provider.subscribe("ETHUSD", "1m", on_eth_1m)
 provider.start()
 ```
 
@@ -209,9 +211,9 @@ All WebSocket candle data is normalized to the canonical `Candle` type defined i
 ```python
 @dataclass(frozen=True)
 class Candle:
-    symbol: str          # e.g., 'BTCUSD'
-    exchange: str        # e.g., 'bitfinex'
-    timeframe: Timeframe # e.g., '1m'
+    symbol: str  # e.g., 'BTCUSD'
+    exchange: str  # e.g., 'bitfinex'
+    timeframe: Timeframe  # e.g., '1m'
     open_time: datetime
     close_time: datetime
     open: Decimal

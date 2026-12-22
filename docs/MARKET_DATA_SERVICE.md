@@ -215,7 +215,7 @@ class MarketDataClient:
                     "timeframe": timeframe,
                     "start": start.isoformat(),
                     "end": end.isoformat(),
-                }
+                },
             )
             resp.raise_for_status()
             return [Candle(**c) for c in resp.json()]
