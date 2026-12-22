@@ -382,4 +382,37 @@ describe('App view states through StatefulPanel (#170)', () => {
     expect(props?.candles).toHaveLength(1)
     expect(props?.candles?.[0]).toMatchObject({ time: 1700000000, open: 100, close: 105 })
   })
+
+  it('loads the alerts view through the /api/alerts prefix', async () => {
+    const fetchMock = mockApi({
+      '/api/alerts': () => jsonResponse({ alerts: [], count: 0 }),
+    })
+    renderApp()
+
+    fireEvent.click(screen.getByRole('button', { name: /Alerts/ }))
+
+    expect(
+      await screen.findByText('No alerts found. Create your first alert to get started!')
+    ).toBeTruthy()
+    const urls = fetchMock.mock.calls.map(([input]) => String(input))
+    expect(urls.some((url) => url.startsWith('/api/alerts/'))).toBe(true)
+  })
+
+  it('passes second-based candle times in the Chart view', async () => {
+    chartMock.CandlestickChart.mockClear()
+    mockApi({
+      '/api/candles?': () =>
+        jsonResponse({ candles: [{ t: 1700000000000, o: 100, h: 110, l: 90, c: 105, v: 10 }] }),
+    })
+    renderApp()
+    await waitFor(() => expect(chartMock.CandlestickChart).toHaveBeenCalled())
+    chartMock.CandlestickChart.mockClear()
+
+    fireEvent.click(screen.getByRole('button', { name: /Chart$/ }))
+    await waitFor(() => expect(chartMock.CandlestickChart).toHaveBeenCalled())
+
+    const props = chartMock.CandlestickChart.mock.calls.at(-1)?.[0]
+    expect(props?.candles).toHaveLength(1)
+    expect(props?.candles?.[0]).toMatchObject({ time: 1700000000, open: 100, close: 105 })
+  })
 })
