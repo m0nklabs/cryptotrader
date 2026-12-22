@@ -197,3 +197,17 @@ without them stay as before.
 
 **What it does not authorize:** loading open positions from the database, or treating
 those fields as provenance evidence in the versioned evaluation context.
+
+## 2026-12-21 — websockets major bump (>=17.4) approved for merge
+
+**Source:** the operator, answering the session question in session `session-bf142a0c`
+on 2026-12-21: **"Merge #539 in de volgende run"**.
+
+**What it authorizes:** merging Dependabot PR #539, which raises the `websockets`
+requirement in `requirements.txt` from `>=16.1` to `>=17.4` — a major-version bump
+that is normally human-gated. The code calls `websockets.connect(ping_interval=20,
+ping_timeout=20)` in `api/websocket/bitfinex.py` and `api/websocket/binance.py`; the
+PR's CI is green. The runtime installs 17.x on its next rebuild.
+
+**What it does not authorize:** any other dependency major bump, or rebuilding or
+restarting the application stack (still the operator's restart batch).
