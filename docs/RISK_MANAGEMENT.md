@@ -25,8 +25,8 @@ config = PositionSize(method="fixed", portfolio_percent=Decimal("0.01"))
 size = calculate_position_size(
     config=config,
     portfolio_value=Decimal("10000"),  # $10,000 portfolio
-    entry_price=Decimal("100"),        # Entry at $100
-    stop_loss_price=Decimal("99")      # Stop at $99
+    entry_price=Decimal("100"),  # Entry at $100
+    stop_loss_price=Decimal("99"),  # Stop at $99
 )
 # Result: 100 units (risk $100 / $1 per unit)
 ```
@@ -49,7 +49,7 @@ from decimal import Decimal
 limits = ExposureLimits(
     max_position_size_per_symbol=Decimal("5000"),
     max_total_exposure=Decimal("0.95"),  # 95% max
-    max_positions=10
+    max_positions=10,
 )
 
 checker = ExposureChecker(limits)
@@ -60,7 +60,7 @@ allowed, reasons = checker.check_all(
     position_value=Decimal("3000"),
     current_exposure=Decimal("5000"),
     portfolio_value=Decimal("10000"),
-    current_positions=5
+    current_positions=5,
 )
 
 if not allowed:
@@ -85,8 +85,8 @@ from decimal import Decimal
 
 # Configure limits
 config = DrawdownConfig(
-    max_daily_drawdown=Decimal("0.05"),   # 5% daily max
-    max_total_drawdown=Decimal("0.20")    # 20% total max
+    max_daily_drawdown=Decimal("0.05"),  # 5% daily max
+    max_total_drawdown=Decimal("0.20"),  # 20% total max
 )
 
 monitor = DrawdownMonitor(config)
@@ -119,11 +119,15 @@ Risk checks should run **before every order**:
 
 ```python
 from core.risk import (
-    PositionSize, calculate_position_size,
-    ExposureChecker, ExposureLimits,
-    DrawdownMonitor, DrawdownConfig
+    PositionSize,
+    calculate_position_size,
+    ExposureChecker,
+    ExposureLimits,
+    DrawdownMonitor,
+    DrawdownConfig,
 )
 from decimal import Decimal
+
 
 def execute_order(symbol, entry_price, stop_loss_price):
     # 1. Check drawdown
@@ -131,12 +135,7 @@ def execute_order(symbol, entry_price, stop_loss_price):
         return {"status": "rejected", "reason": "Trading paused due to drawdown"}
 
     # 2. Calculate position size
-    position_size = calculate_position_size(
-        sizing_config,
-        portfolio_value,
-        entry_price,
-        stop_loss_price
-    )
+    position_size = calculate_position_size(sizing_config, portfolio_value, entry_price, stop_loss_price)
 
     # 3. Check exposure limits
     position_value = position_size * entry_price
@@ -145,7 +144,7 @@ def execute_order(symbol, entry_price, stop_loss_price):
         position_value=position_value,
         current_exposure=get_current_exposure(),
         portfolio_value=portfolio_value,
-        current_positions=get_position_count()
+        current_positions=get_position_count(),
     )
 
     if not allowed:
@@ -195,8 +194,8 @@ if not allowed:
             "symbol": symbol,
             "reasons": reasons,
             "position_value": position_value,
-            "current_exposure": current_exposure
-        }
+            "current_exposure": current_exposure,
+        },
     )
 ```
 

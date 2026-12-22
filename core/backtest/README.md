@@ -12,10 +12,11 @@ Implement the `Strategy` protocol by creating a class with an `on_candle` method
 from core.backtest.strategy import Strategy, Signal
 from core.types import Candle
 
+
 class MyStrategy:
     def on_candle(self, candle: Candle, indicators: dict) -> Signal | None:
         # Access computed indicators
-        rsi = indicators.get('rsi')
+        rsi = indicators.get("rsi")
 
         if rsi is None:
             return None

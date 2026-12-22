@@ -23,6 +23,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 import pandas as pd
 
+
 @dataclass
 class Order:
     id: str
@@ -32,6 +33,7 @@ class Order:
     price: float | None
     status: str
     timestamp: datetime
+
 
 class ExchangeAdapter(ABC):
     @abstractmethod
@@ -58,6 +60,7 @@ class ExchangeAdapter(ABC):
 import asyncio
 from tenacity import retry, stop_after_attempt, wait_exponential
 
+
 @retry(
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=1, min=1, max=10),
@@ -73,10 +76,9 @@ async def fetch_with_retry(url: str) -> dict:
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
+
 async def get_positions(db: AsyncSession, user_id: str) -> list[Position]:
-    result = await db.execute(
-        select(Position).where(Position.user_id == user_id)
-    )
+    result = await db.execute(select(Position).where(Position.user_id == user_id))
     return result.scalars().all()
 ```
 
@@ -92,6 +94,7 @@ async def get_positions(db: AsyncSession, user_id: str) -> list[Position]:
 ```python
 from core.ai.providers.base import BaseProvider
 from core.ai.types import ProviderConfig
+
 
 class NewProvider(BaseProvider):
     async def complete(self, prompt: str, **kwargs) -> str:

@@ -185,16 +185,16 @@ When implementing features, use these technologies:
 ```python
 from sqlalchemy.ext.asyncio import AsyncSession
 
+
 async def get_positions(db: AsyncSession, user_id: str) -> list[Position]:
-    result = await db.execute(
-        select(Position).where(Position.user_id == user_id)
-    )
+    result = await db.execute(select(Position).where(Position.user_id == user_id))
     return result.scalars().all()
 ```
 
 ### Exchange Adapter Pattern
 ```python
 from abc import ABC, abstractmethod
+
 
 class ExchangeAdapter(ABC):
     @abstractmethod
@@ -228,6 +228,7 @@ def calculate_rsi(df: pd.DataFrame, period: int = 14, column: str = "close") -> 
 ```python
 from core.ai.providers.base import BaseProvider
 from core.ai.types import ProviderConfig, ProviderName
+
 
 class NewProvider(BaseProvider):
     """New LLM provider adapter."""

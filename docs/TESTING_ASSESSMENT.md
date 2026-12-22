@@ -61,6 +61,7 @@ Using the Python API:
 from core.dossier.service import DossierService
 import asyncio
 
+
 async def test_dossier():
     svc = DossierService()
     entry = await svc.generate_entry("bitfinex", "BTCUSD")
@@ -73,6 +74,7 @@ async def test_dossier():
     print(f"Take Profit 1: ${entry.assessment_take_profit_1}")
     print(f"Take Profit 2: ${entry.assessment_take_profit_2}")
     print(f"Reasoning: {entry.assessment_reasoning}")
+
 
 asyncio.run(test_dossier())
 ```
