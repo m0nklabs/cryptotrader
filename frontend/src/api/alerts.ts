@@ -4,6 +4,8 @@
 
 import { DEFAULT_API_TIMEOUT_MS } from '../lib/apiConfig'
 
+const API_BASE = '/api'
+
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------
@@ -75,7 +77,7 @@ export async function createAlert(request: CreateAlertRequest): Promise<Alert> {
   const timeoutId = setTimeout(() => controller.abort(), DEFAULT_API_TIMEOUT_MS)
 
   try {
-    const response = await fetch('/alerts/', {
+    const response = await fetch(`${API_BASE}/alerts/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
@@ -110,7 +112,7 @@ export async function listAlerts(params?: {
     if (params?.exchange) queryParams.set('exchange', params.exchange)
     if (params?.enabled_only) queryParams.set('enabled_only', 'true')
 
-    const url = `/alerts/${queryParams.toString() ? '?' + queryParams.toString() : ''}`
+    const url = `${API_BASE}/alerts/${queryParams.toString() ? '?' + queryParams.toString() : ''}`
     const response = await fetch(url, { signal: controller.signal })
 
     if (!response.ok) {
@@ -131,7 +133,7 @@ export async function getAlert(alertId: number): Promise<Alert> {
   const timeoutId = setTimeout(() => controller.abort(), DEFAULT_API_TIMEOUT_MS)
 
   try {
-    const response = await fetch(`/alerts/${alertId}`, { signal: controller.signal })
+    const response = await fetch(`${API_BASE}/alerts/${alertId}`, { signal: controller.signal })
 
     if (!response.ok) {
       throw new Error('Alert not found')
@@ -151,7 +153,7 @@ export async function updateAlert(alertId: number, request: UpdateAlertRequest):
   const timeoutId = setTimeout(() => controller.abort(), DEFAULT_API_TIMEOUT_MS)
 
   try {
-    const response = await fetch(`/alerts/${alertId}`, {
+    const response = await fetch(`${API_BASE}/alerts/${alertId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(request),
@@ -177,7 +179,7 @@ export async function deleteAlert(alertId: number): Promise<void> {
   const timeoutId = setTimeout(() => controller.abort(), DEFAULT_API_TIMEOUT_MS)
 
   try {
-    const response = await fetch(`/alerts/${alertId}`, {
+    const response = await fetch(`${API_BASE}/alerts/${alertId}`, {
       method: 'DELETE',
       signal: controller.signal,
     })
@@ -201,7 +203,7 @@ export async function getAlertHistory(
   const timeoutId = setTimeout(() => controller.abort(), DEFAULT_API_TIMEOUT_MS)
 
   try {
-    const response = await fetch(`/alerts/${alertId}/history?limit=${limit}`, {
+    const response = await fetch(`${API_BASE}/alerts/${alertId}/history?limit=${limit}`, {
       signal: controller.signal,
     })
 
@@ -225,7 +227,7 @@ export async function getAllAlertHistory(
   const timeoutId = setTimeout(() => controller.abort(), DEFAULT_API_TIMEOUT_MS)
 
   try {
-    const response = await fetch(`/alerts/history/all?limit=${limit}`, {
+    const response = await fetch(`${API_BASE}/alerts/history/all?limit=${limit}`, {
       signal: controller.signal,
     })
 
